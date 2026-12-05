@@ -1,0 +1,50 @@
+# Environment and secrets
+.env
+.env.local
+.env.*
+.env.production
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*service_role*
+*secret*token*
+
+# Supabase temporary / local runtime directories
+supabase/.branches/
+supabase/.temp/
+
+# Dependencies and builds
+node_modules/
+dist/
+dist-ssr/
+build/
+.vite/
+coverage/
+src-tauri/target/
+target/
+*.local
+*.tsbuildinfo
+
+# Test & browser artifacts
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+*.tmp
+*.temp
+tmp/
+
+# Operating system & editor files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.vscode/*
+!.vscode/extensions.json
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
