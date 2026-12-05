@@ -11,10 +11,15 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build:intel": "tauri build --target x86_64-apple-darwin --bundles app,dmg"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-notification": "^2.8.1",
     "framer-motion": "^12.38.0",
     "lucide-react": "^0.575.0",
     "react": "^19.0.0",
@@ -24,6 +29,7 @@
   "devDependencies": {
     "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.0.0",
+    "@tauri-apps/cli": "^2.13.0",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.14",

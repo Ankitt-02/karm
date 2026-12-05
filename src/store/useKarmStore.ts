@@ -7,6 +7,7 @@ import {
   MISSION_XP_REWARD,
   XP_PER_MINUTE,
 } from '@/lib/constants';
+import { isLikelyNetworkError, sendDesktopNotification } from '@/lib/desktop';
 import { getLocalDateKey, setActiveTimezone } from '@/lib/date';
 import { accountabilityService } from '@/services/accountability.service';
 import { authService } from '@/services/auth.service';
@@ -100,6 +101,8 @@ interface KarmStore {
   authUser: User | null;
   dataLoading: boolean;
   syncError: string | null;
+  networkOffline: boolean;
+  lastSyncedAt: string | null;
 
   // One-time LocalStorage Import & JSON Backup Restore
   localImportCandidate: LocalImportInspection | null;
@@ -146,6 +149,7 @@ interface KarmStore {
   initializeAuth: () => () => void;
   setPasswordRecoveryComplete: () => void;
   hydrateUserData: (user: User, isInitialLoad?: boolean) => Promise<void>;
+  retrySync: () => Promise<void>;
   signOut: () => Promise<void>;
   confirmLocalImport: (includeSampleMissions: boolean) => Promise<void>;
   dismissLocalImport: () => void;
@@ -173,8 +177,8 @@ interface KarmStore {
   reconcileDayRollover: (now?: Date) => Promise<void>;
 
   // Missions
-  addMission: (input: AddMissionInput) => Promise<void>;
-  updateMission: (id: string, patch: UpdateMissionInput) => Promise<void>;
+  addMission: (input: AddMissionInput) => Promise<boolean>;
+  updateMission: (id: string, patch: UpdateMissionInput) => Promise<boolean>;
   deleteMission: (id: string) => Promise<void>;
   toggleAnchor: (id: string) => Promise<void>;
   startMission: (id: string, openOverlay?: boolean) => Promise<void>;
@@ -265,6 +269,9 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
   authUser: null,
   dataLoading: false,
   syncError: null,
+  networkOffline:
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false,
+  lastSyncedAt: null,
   localImportCandidate: null,
   localImportModalOpen: false,
   backupRestoreCandidate: null,
@@ -358,16 +365,43 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
           wallet: emptyWallet(getLocalDateKey()),
           focus: emptyFocus(),
           activeFocusSessionId: null,
-          localImportCandidate: null,
+          dataLoading: false,
+  syncError: null,
+  networkOffline:
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false,
+  lastSyncedAt: null,
+  localImportCandidate: null,
           localImportModalOpen: false,
           accountabilityModalOpen: false,
         });
       }
     });
 
+    const onOnline = () => {
+      if (!active) return;
+      set({ networkOffline: false });
+      const user = get().authUser;
+      if (user) {
+        void get().hydrateUserData(user, false);
+      }
+    };
+    const onOffline = () => {
+      if (!active) return;
+      set({ networkOffline: true });
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', onOnline);
+      window.addEventListener('offline', onOffline);
+    }
+
     return () => {
       active = false;
       unsubscribe();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', onOnline);
+        window.removeEventListener('offline', onOffline);
+      }
     };
   },
 
@@ -425,6 +459,9 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
 
       set({
         dataLoading: false,
+        networkOffline: false,
+        lastSyncedAt: new Date().toISOString(),
+        ...(isInitialLoad ? { selectedDate: getLocalDateKey() } : {}),
         missions,
         lifetimeXp: progression.lifetimeXp,
         availableXp: progression.availableXp,
@@ -453,11 +490,21 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
         localImportModalOpen: Boolean(localCandidate),
       });
     } catch (err) {
+      const offline = isLikelyNetworkError(err);
       set({
         dataLoading: false,
-        syncError: err instanceof Error ? err.message : 'Failed to load workspace data.',
+        networkOffline: offline,
+        syncError: offline
+          ? 'Unable to reach Supabase right now. Displaying last cached session state until connectivity returns.'
+          : getErrorMessage(err, 'Failed to load workspace data.'),
       });
     }
+  },
+
+  retrySync: async () => {
+    const user = get().authUser;
+    if (!user) return;
+    await get().hydrateUserData(user, false);
   },
 
   signOut: async () => {
@@ -472,7 +519,12 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
     const result = await importService.importIntoAccount(candidate, includeSampleMissions);
     importService.clearLocalData();
     set({
-      localImportCandidate: null,
+      dataLoading: false,
+  syncError: null,
+  networkOffline:
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false,
+  lastSyncedAt: null,
+  localImportCandidate: null,
       localImportModalOpen: false,
       statusBanner: `Imported ${result.importedMissions} missions and ${result.importedTransactions} XP transactions into your account.`,
     });
@@ -546,7 +598,7 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
 
   addMission: async (input) => {
     const user = get().authUser;
-    if (!user) return;
+    if (!user) return false;
     const sameDay = get().missions.filter((m) => m.scheduledDate === input.scheduledDate);
     const nextOrder = sameDay.reduce((max, m) => Math.max(max, m.order), -1) + 1;
 
@@ -563,17 +615,25 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
           created.focusMinutes * 60
         );
       }
-      set({ statusBanner: `Mission added: ${created.title}` });
+      set({ networkOffline: false, statusBanner: `Mission added: ${created.title}` });
       await get().hydrateUserData(user, false);
+      return true;
     } catch (err) {
-      set({ syncError: getErrorMessage(err, 'Failed to create mission.') });
+      const offline = isLikelyNetworkError(err);
+      set({
+        networkOffline: offline,
+        syncError: offline
+          ? 'Unable to reach Supabase. Mission not saved — your input is preserved.'
+          : getErrorMessage(err, 'Failed to create mission.'),
+      });
+      return false;
     }
   },
 
   updateMission: async (id, patch) => {
     const user = get().authUser;
     const existing = get().missions.find((m) => m.id === id);
-    if (!user || !existing) return;
+    if (!user || !existing) return false;
 
     const affected = [existing.scheduledDate];
     if (patch.scheduledDate && patch.scheduledDate !== existing.scheduledDate) {
@@ -582,10 +642,18 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
 
     try {
       await missionsService.updateMission(id, patch, affected);
-      set({ statusBanner: `Mission updated.` });
+      set({ networkOffline: false, statusBanner: `Mission updated.` });
       await get().hydrateUserData(user, false);
+      return true;
     } catch (err) {
-      set({ syncError: getErrorMessage(err, 'Failed to update mission.') });
+      const offline = isLikelyNetworkError(err);
+      set({
+        networkOffline: offline,
+        syncError: offline
+          ? 'Unable to reach Supabase. Changes not saved — your input is preserved.'
+          : getErrorMessage(err, 'Failed to update mission.'),
+      });
+      return false;
     }
   },
 
@@ -1039,6 +1107,13 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
       if (get().settings.soundChimeEnabled) {
         playFocusCompletionChime();
       }
+      const focusMission = get().missions.find((m) => m.id === focus.missionId);
+      void sendDesktopNotification(
+        'Focus Block Complete',
+        focusMission
+          ? `"${focusMission.title}" timer finished. Open KARM to confirm completion (+50 XP).`
+          : 'Your focus session has ended. Confirm completion in KARM.'
+      );
       set({
         focusElapsedBaseSeconds: focus.totalSeconds,
         focus: {
@@ -1201,6 +1276,11 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
     if (nextRemaining === prevShown) return;
 
     if (nextRemaining === 0) {
+      const finishedLabel = activePlatform === 'youtube' ? 'YouTube' : 'Instagram';
+      void sendDesktopNotification(
+        'Earned Media Time Depleted',
+        `Your ${finishedLabel} time allowance has reached 00:00.`
+      );
       set({
         wallet: {
           ...wallet,

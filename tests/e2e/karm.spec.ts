@@ -350,15 +350,20 @@ test.describe('KARM Full-Stack E2E Audit Suite', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signInViaUi(page, USER_A_EMAIL, TEST_PASS);
 
-    for (const width of [1440, 820]) {
-      await page.setViewportSize({ width, height: 840 });
+    for (const [width, height] of [
+      [1440, 900],
+      [1280, 800],
+      [1024, 700],
+      [820, 840],
+    ] as const) {
+      await page.setViewportSize({ width, height });
       for (const tab of ['Daily Workspace', 'Progression', 'Rewards', 'Time Exchange']) {
         await page.getByRole('button', { name: tab }).click();
         await page.waitForTimeout(150);
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth > window.innerWidth + 1
         );
-        expect(overflow, `Horizontal overflow at width ${width} on ${tab}`).toBe(false);
+        expect(overflow, `Horizontal overflow at ${width}x${height} on ${tab}`).toBe(false);
       }
     }
 

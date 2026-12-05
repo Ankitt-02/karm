@@ -23,6 +23,7 @@ KARM combines daily execution, disciplined focus tracking, streak-based mileston
 
 ## Tech Stack
 
+- **Desktop Shell:** Tauri 2 (Rust backend, native macOS window lifecycle, persistent window geometry, native desktop notifications via `tauri-plugin-notification`)
 - **Frontend:** React 19, TypeScript, Vite 6, Tailwind CSS v4, Framer Motion, Lucide React
 - **State Management:** Zustand
 - **Backend & Database:** Supabase (Auth, PostgREST, PostgreSQL with Row Level Security & transactional `SECURITY DEFINER` RPCs)
@@ -60,15 +61,35 @@ VITE_SUPABASE_URL=your-project-url
 VITE_SUPABASE_PUBLISHABLE_KEY=your-publishable-key
 ```
 
-### 4. Run locally
+### 4. Run locally (Browser or Native macOS Desktop)
+
+Browser preview:
 
 ```bash
 npm run dev
 ```
 
-Vite serves the application locally (default `http://localhost:5173`, or `npx vite --port 5173 --host 127.0.0.1`).
+Native macOS desktop app (starts Vite + Tauri 2 window together):
 
-### 5. Run checks and build for production
+```bash
+npm run tauri:dev
+```
+
+### 5. Build native macOS Intel (`x86_64-apple-darwin`) deliverables
+
+Requires Rust (`rustc`/`cargo` with target `x86_64-apple-darwin`) and Xcode Command Line Tools:
+
+```bash
+npm run tauri:build:intel
+```
+
+Generated bundles are output under `src-tauri/target/x86_64-apple-darwin/release/bundle/` (and copied for distribution into `release/`):
+- `KARM.app`
+- `KARM_1.0.0_x64.dmg` / `KARM_x64.dmg`
+
+**Signing & Notarization Note:** Local builds produced without an Apple Developer ID certificate are unsigned and may show a macOS Gatekeeper warning when downloaded externally (right-click -> **Open** locally for personal testing, or configure `APPLE_SIGNING_IDENTITY` / `APPLE_ID` notarization credentials before external distribution).
+
+### 6. Run checks and build web bundle
 
 ```bash
 npm run typecheck
@@ -89,7 +110,9 @@ npm run build
    - `202612050005_audit_fixes.sql` — Historical date handling inside consistency reconciliation
    - `202612050006_reopen_today_fix.sql` — Prevents same-day mission reopen on a newly started run from triggering a false streak break
    - `202612050007_stabilization_and_backup_restore.sql` — Strict `5–30 min` daily entertainment constraint, persisted sound chime setting, `data_imports` audit table, and duplicate-safe JSON backup restoration RPC
-3. **Configure Authentication:** Enable Email/Password authentication in Supabase Auth and configure your local/production Site URL and Redirect URLs (e.g., `http://127.0.0.1:5173/**`).
+3. **Configure Authentication:** Enable Email/Password authentication in Supabase Auth and configure your exact Site URL and Redirect URLs without wildcards:
+   - Browser & Tauri dev: `http://127.0.0.1:5173/**`
+   - Packaged macOS Tauri app (for email confirmation & password reset callbacks): `tauri://localhost`, `tauri://localhost/?reset=1`
 4. **RLS Security Architecture:** Every user-owned table enables Row Level Security (`auth.uid() = user_id`), direct `missions.xp_awarded` mutation is blocked outside `SECURITY DEFINER` RPCs, and all progression/XP/claim/wallet state transitions validate `auth.uid()` server-side.
 
 ---

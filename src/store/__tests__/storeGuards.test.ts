@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { User } from '@supabase/supabase-js';
 
 const {
+  createMissionMock,
   completeMissionTxMock,
   purchaseEntertainmentTxMock,
   startMediaSessionMock,
   stopFocusMock,
   updateSettingsMock,
 } = vi.hoisted(() => ({
+  createMissionMock: vi.fn(),
   completeMissionTxMock: vi.fn(),
   purchaseEntertainmentTxMock: vi.fn(),
   startMediaSessionMock: vi.fn(),
@@ -26,7 +28,7 @@ vi.mock('@/services/auth.service', () => ({
 vi.mock('@/services/missions.service', () => ({
   missionsService: {
     fetchAll: vi.fn().mockResolvedValue([]),
-    createMission: vi.fn(),
+    createMission: createMissionMock,
     updateMission: vi.fn(),
     deleteMission: vi.fn().mockResolvedValue(undefined),
     reorderDay: vi.fn().mockResolvedValue(undefined),
@@ -273,5 +275,20 @@ describe('useKarmStore Action Guards & Business Rules', () => {
 
     useKarmStore.getState().tickFocusTimer(resumeAtMs + 12_000);
     expect(useKarmStore.getState().focus.remainingSeconds).toBe(1488);
+  });
+
+  it('flags networkOffline and returns false when addMission hits a Supabase connectivity error', async () => {
+    createMissionMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const ok = await useKarmStore.getState().addMission({
+      title: 'Offline draft mission',
+      description: 'Should not vanish',
+      category: 'Deep Work',
+      isAnchor: false,
+      scheduledDate: '2026-12-05',
+      focusMinutes: 25,
+    });
+    expect(ok).toBe(false);
+    expect(useKarmStore.getState().networkOffline).toBe(true);
+    expect(useKarmStore.getState().syncError).toMatch(/unable to reach supabase/i);
   });
 });

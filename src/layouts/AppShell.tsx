@@ -6,8 +6,10 @@ import {
   Clock,
   Compass,
   LogOut,
+  RefreshCw,
   Settings,
   ShieldAlert,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { ProgressionStrip } from '@/components/ProgressionStrip';
@@ -69,6 +71,8 @@ export function AppShell({ now, children }: AppShellProps) {
   const statusBanner = useKarmStore((s) => s.statusBanner);
   const syncError = useKarmStore((s) => s.syncError);
   const activeProtocol = useKarmStore((s) => s.activeAccountabilityProtocol);
+  const networkOffline = useKarmStore((s) => s.networkOffline);
+  const retrySync = useKarmStore((s) => s.retrySync);
   const setActiveSection = useKarmStore((s) => s.setActiveSection);
   const setSettingsOpen = useKarmStore((s) => s.setSettingsOpen);
   const setAccountabilityModalOpen = useKarmStore((s) => s.setAccountabilityModalOpen);
@@ -157,6 +161,28 @@ export function AppShell({ now, children }: AppShellProps) {
 
       {/* Telemetry Strip */}
       <ProgressionStrip />
+
+      {/* Offline / Unreachable Backend Warning */}
+      {networkOffline && (
+        <div role="alert" className="border-b border-[#EBC47F]/45 bg-[#261E14]">
+          <div className="mx-auto flex max-w-[1520px] flex-wrap items-center justify-between gap-3 px-5 py-2.5 text-xs sm:px-8 lg:px-10">
+            <div className="flex items-center gap-2.5 text-[#F5F1E8]">
+              <WifiOff className="h-4 w-4 shrink-0 text-[#EBC47F]" />
+              <span>
+                <strong>Network unavailable</strong> — unable to reach Supabase. Workspace edits cannot be synchronized until your connection returns.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void retrySync()}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#EBC47F]/50 bg-[#1B150E] px-3 py-1 font-medium text-[#EBC47F] hover:bg-[#312619]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry Sync
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Non-blocking Burgundy & Coral Accountability Alert Strip */}
       {activeProtocol && (

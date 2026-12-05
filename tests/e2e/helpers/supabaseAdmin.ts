@@ -136,6 +136,11 @@ export async function createConfirmedTestUser(email: string, password: string): 
   if (!userId) {
     throw new Error(`Failed to provision SQL test user for ${email}`);
   }
+  const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  await runMgmtSql(`
+    UPDATE public.profiles SET timezone = ${sqlLiteral(localTz)} WHERE id = ${sqlLiteral(userId)}::uuid;
+    UPDATE public.user_settings SET timezone = ${sqlLiteral(localTz)} WHERE user_id = ${sqlLiteral(userId)}::uuid;
+  `);
   return userId;
 }
 

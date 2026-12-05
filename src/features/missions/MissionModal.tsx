@@ -70,28 +70,30 @@ export function MissionModal() {
     const safeFocusMinutes = Math.min(180, Math.max(5, Math.round(focusMinutes || defaultFocusMinutes)));
     setSaving(true);
     try {
-      if (editingMission) {
-        await updateMission(editingMission.id, {
-          title,
-          description,
-          category,
-          isAnchor,
-          scheduledDate,
-          focusMinutes: safeFocusMinutes,
-          ...(editingMission.status !== 'completed' ? { status } : {}),
-        });
+      const ok = editingMission
+        ? await updateMission(editingMission.id, {
+            title,
+            description,
+            category,
+            isAnchor,
+            scheduledDate,
+            focusMinutes: safeFocusMinutes,
+            ...(editingMission.status !== 'completed' ? { status } : {}),
+          })
+        : await addMission({
+            title,
+            description,
+            category,
+            isAnchor,
+            scheduledDate,
+            focusMinutes: safeFocusMinutes,
+            status,
+          });
+      if (ok !== false) {
+        closeMissionModal();
       } else {
-        await addMission({
-          title,
-          description,
-          category,
-          isAnchor,
-          scheduledDate,
-          focusMinutes: safeFocusMinutes,
-          status,
-        });
+        setError('Unable to sync with Supabase right now. Check connection and try again.');
       }
-      closeMissionModal();
     } finally {
       setSaving(false);
     }
