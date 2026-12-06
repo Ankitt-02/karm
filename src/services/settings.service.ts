@@ -4,9 +4,10 @@ import type { DbProfile, DbUserSettings } from '@/types/database';
 
 export function getDetectedTimezone(): string {
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+    return tz === 'Asia/Calcutta' ? 'Asia/Kolkata' : tz;
   } catch {
-    return 'UTC';
+    return 'Asia/Kolkata';
   }
 }
 
@@ -26,6 +27,14 @@ export const settingsService = {
     const profile = profRes.data as DbProfile | null;
     const dbSettings = setRes.data as DbUserSettings | null;
     const detectedTz = getDetectedTimezone();
+    const untouchedUtcDefault =
+      dbSettings?.timezone === 'UTC' &&
+      dbSettings.created_at === dbSettings.updated_at &&
+      detectedTz !== 'UTC';
+    const rawTz = untouchedUtcDefault
+      ? detectedTz
+      : dbSettings?.timezone || profile?.timezone || detectedTz;
+    const resolvedTz = rawTz === 'Asia/Calcutta' ? 'Asia/Kolkata' : rawTz;
 
     return {
       profile,
@@ -37,7 +46,7 @@ export const settingsService = {
           Math.max(5, dbSettings?.daily_entertainment_limit ?? 30)
         ),
         donationCommitment: dbSettings?.donation_commitment ?? '',
-        timezone: dbSettings?.timezone || profile?.timezone || detectedTz,
+        timezone: resolvedTz,
         soundChimeEnabled: dbSettings?.sound_chime_enabled ?? true,
       },
     };

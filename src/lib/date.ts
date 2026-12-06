@@ -144,15 +144,27 @@ export function formatLiveClock(date: Date = new Date(), timeZone?: string): str
   }
 }
 
-export function formatTimeShort(isoTimestamp: string): string {
+export function formatTimeShort(isoTimestamp: string, timeZone?: string): string {
   const d = new Date(isoTimestamp);
-  return new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(d);
+  const tz = timeZone ?? activeTimezone;
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      ...(tz ? { timeZone: tz } : {}),
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(d);
+  } catch {
+    return new Intl.DateTimeFormat(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(d);
+  }
 }
 
 export function formatDurationMMSS(totalSeconds: number): string {
