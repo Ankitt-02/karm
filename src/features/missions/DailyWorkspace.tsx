@@ -37,6 +37,7 @@ export function DailyWorkspace() {
   const missions = useKarmStore((s) => s.missions);
   const selectedDate = useKarmStore((s) => s.selectedDate);
   const qualifiedDates = useKarmStore((s) => s.qualifiedDates);
+  const shieldedDates = useKarmStore((s) => s.shieldedDates);
   const focus = useKarmStore((s) => s.focus);
   const settings = useKarmStore((s) => s.settings);
 
@@ -83,7 +84,12 @@ export function DailyWorkspace() {
   }, [dayMissions, statusFilter, categoryFilter, anchorsOnly]);
 
   const overdueMissions = useMemo(
-    () => missions.filter((m) => m.scheduledDate < todayKey && m.status !== 'completed'),
+    () =>
+      missions.filter(
+        (m) =>
+          m.scheduledDate < todayKey &&
+          (m.status === 'pending' || m.status === 'in_progress')
+      ),
     [missions, todayKey]
   );
 
@@ -94,7 +100,7 @@ export function DailyWorkspace() {
   const dayAnchors = dayMissions.filter((m) => m.isAnchor);
   const completedAnchors = dayAnchors.filter((m) => m.status === 'completed').length;
   const dayQualified = isDateAnchorQualified(missions, selectedDate);
-  const currentStreak = computeCurrentStreak(qualifiedDates, todayKey);
+  const currentStreak = computeCurrentStreak(qualifiedDates, todayKey, shieldedDates);
 
   const focusedMission = focus.missionId
     ? missions.find((m) => m.id === focus.missionId) ?? null
@@ -299,6 +305,7 @@ export function DailyWorkspace() {
                   { id: 'pending', label: 'Pending' },
                   { id: 'in_progress', label: 'In Progress' },
                   { id: 'completed', label: 'Completed' },
+                  { id: 'missed', label: 'Missed' },
                 ] as const).map((tab) => (
                   <button
                     key={tab.id}

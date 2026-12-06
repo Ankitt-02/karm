@@ -3,7 +3,9 @@ import {
   DEFAULT_DAILY_ENTERTAINMENT_LIMIT,
   FIXED_REWARD_MILESTONES,
   MINUTES_PER_EXCHANGE_UNIT,
+  MISSED_MISSION_XP_PENALTY,
   MISSION_XP_REWARD,
+  STREAK_SHIELD_XP_COST,
   XP_PER_FIVE_MINUTES,
   XP_PER_LEVEL,
   XP_PER_MINUTE,
@@ -282,5 +284,18 @@ describe('Timezone Date Calculations & JSON Backup Validation', () => {
     expect(parsedA.missions).toHaveLength(1);
     expect(parsedA.xpTransactions).toHaveLength(1);
     expect(parsedA.backupHash).toBe(parsedB.backupHash);
+  });
+});
+
+describe('Streak Shield Continuity & Phase 3 Constants', () => {
+  it('preserves active streak continuity across a shield-protected day without adding extra day count', () => {
+    const qualified = ['2026-12-01', '2026-12-02', '2026-12-04'];
+    const shielded = ['2026-12-03'];
+    expect(computeCurrentStreak(qualified, '2026-12-04', shielded)).toBe(3);
+    expect(computeCurrentStreak(qualified, '2026-12-05', shielded)).toBe(3);
+    expect(computeCurrentStreak(qualified, '2026-12-06', shielded)).toBe(0);
+    expect(computeLongestHistoricalStreak(qualified, shielded)).toBe(3);
+    expect(MISSED_MISSION_XP_PENALTY).toBe(25);
+    expect(STREAK_SHIELD_XP_COST).toBe(1500);
   });
 });

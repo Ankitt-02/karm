@@ -38,6 +38,7 @@ const MILESTONE_ICONS: Record<string, typeof Award> = {
 
 export function RewardsSection() {
   const qualifiedDates = useKarmStore((s) => s.qualifiedDates);
+  const shieldedDates = useKarmStore((s) => s.shieldedDates);
   const currentCycle = useKarmStore((s) => s.currentCycle);
   const cycleStreakOffset = useKarmStore((s) => s.cycleStreakOffset);
   const claimedMilestoneIdsInCycle = useKarmStore((s) => s.claimedMilestoneIdsInCycle);
@@ -59,7 +60,7 @@ export function RewardsSection() {
   };
 
   const todayKey = getLocalDateKey();
-  const currentStreak = computeCurrentStreak(qualifiedDates, todayKey);
+  const currentStreak = computeCurrentStreak(qualifiedDates, todayKey, shieldedDates);
   const cycleStreak = computeCycleStreak(currentStreak, cycleStreakOffset);
   const cycleBaseDay = (currentCycle - 1) * 100;
 

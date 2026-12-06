@@ -1,4 +1,10 @@
-export type MissionStatus = 'pending' | 'in_progress' | 'completed';
+export type MissionStatus = 'pending' | 'in_progress' | 'completed' | 'missed';
+
+export type RecurrenceType = 'none' | 'daily';
+
+export type MissionSeriesStatus = 'active' | 'paused' | 'ended';
+
+export type MissionEditScope = 'this_only' | 'series_from_today';
 
 export type MissionCategory =
   | 'Deep Work'
@@ -15,6 +21,22 @@ export type WorkspaceSection =
 
 export type EntertainmentPlatform = 'youtube' | 'instagram';
 
+export interface MissionSeries {
+  id: string;
+  title: string;
+  description: string;
+  category: MissionCategory;
+  isAnchor: boolean;
+  focusMinutes: number;
+  recurrenceType: 'daily';
+  status: MissionSeriesStatus;
+  startDate: string;
+  lastGeneratedDate: string | null;
+  pausedAt?: string;
+  endedAt?: string;
+  createdAt: string;
+}
+
 export interface Mission {
   id: string;
   title: string;
@@ -27,14 +49,42 @@ export interface Mission {
   order: number;
   xpAwarded: boolean; // Ensures XP can never be awarded twice for the same mission
   completedAt?: string;
+  missedAt?: string;
+  seriesId?: string;
+  occurrenceDate?: string;
   createdAt: string;
   isSample?: boolean;
+}
+
+export interface ShieldEventRecord {
+  id: string;
+  eventType: 'purchased' | 'consumed';
+  xpCost: number;
+  protectedDate?: string;
+  note: string;
+  timestamp: string;
+}
+
+export interface StreakShieldState {
+  shieldCount: number;
+  maxShields: number;
+  purchasedLocalDate?: string;
+  lastPurchasedAt?: string;
+  lastConsumedAt?: string;
+  lastProtectedDate?: string;
+  events: ShieldEventRecord[];
 }
 
 export interface XpTransaction {
   id: string;
   type: 'earned' | 'spent';
   amount: number; // Always positive magnitude
+  sourceType?:
+    | 'mission'
+    | 'media_exchange'
+    | 'local_import'
+    | 'missed_task_penalty'
+    | 'streak_shield_purchase';
   description: string;
   timestamp: string;
   localDate: string;
@@ -151,8 +201,10 @@ export interface KarmPersistedState {
   missions: Mission[];
   lifetimeXp: number;
   availableXp: number;
+  xpDebt?: number;
   xpTransactions: XpTransaction[];
   qualifiedDates: string[]; // Unique sorted local YYYY-MM-DD strings
+  shieldedDates?: string[];
   longestStreak: number;
   lastTrackedStreak: number;
   lastTrackedStreakEndDate: string | null;

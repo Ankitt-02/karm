@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  AlertTriangle,
   Anchor,
   ArrowDown,
   ArrowUp,
@@ -10,10 +11,11 @@ import {
   GripVertical,
   Pencil,
   Play,
+  Repeat,
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import { MISSION_XP_REWARD } from '@/lib/constants';
+import { MISSED_MISSION_XP_PENALTY, MISSION_XP_REWARD } from '@/lib/constants';
 import { addLocalDays, formatShortDate } from '@/lib/date';
 import type { Mission } from '@/lib/types';
 
@@ -66,13 +68,14 @@ export function MissionItem({
 
   const isActive = mission.status === 'in_progress';
   const isCompleted = mission.status === 'completed';
+  const isMissed = mission.status === 'missed';
   const tomorrowKey = addLocalDays(mission.scheduledDate, 1);
 
   return (
     <motion.li
       layout="position"
       transition={{ duration: 0.18, ease: 'easeOut' }}
-      draggable
+      draggable={!isMissed}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDrop={onDrop}
@@ -80,11 +83,13 @@ export function MissionItem({
       className={`group relative rounded-xl border transition-colors ${
         isDragging ? 'opacity-60' : 'opacity-100'
       } ${
-        isActive
-          ? 'border-[#B9E982] border-l-4 bg-[#202B3D] text-[#F5F1E8]'
-          : isCompleted
-            ? 'border-[#354256]/50 bg-[#121620] text-[#8995A6]'
-            : 'border-[#354256] bg-[#171E2B] text-[#F5F1E8] hover:border-[#4B5E7A] hover:bg-[#1C2535]'
+        isMissed
+          ? 'border-[#E79582]/55 bg-[#221218] text-[#B3BDCC]'
+          : isActive
+            ? 'border-[#B9E982] border-l-4 bg-[#202B3D] text-[#F5F1E8]'
+            : isCompleted
+              ? 'border-[#354256]/50 bg-[#121620] text-[#8995A6]'
+              : 'border-[#354256] bg-[#171E2B] text-[#F5F1E8] hover:border-[#4B5E7A] hover:bg-[#1C2535]'
       }`}
     >
       <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between sm:gap-4 sm:px-5 sm:py-4">
@@ -95,22 +100,30 @@ export function MissionItem({
 
           <button
             type="button"
-            disabled={isBusy}
+            disabled={isBusy || isMissed}
             onClick={() => (isCompleted ? onReopen(mission.id) : onComplete(mission.id))}
             aria-label={
-              isCompleted
-                ? `Reopen mission "${mission.title}"`
-                : `Complete mission "${mission.title}" for +${MISSION_XP_REWARD} XP`
+              isMissed
+                ? `Mission "${mission.title}" missed`
+                : isCompleted
+                  ? `Reopen mission "${mission.title}"`
+                  : `Complete mission "${mission.title}" for +${MISSION_XP_REWARD} XP`
             }
             className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors disabled:opacity-50 ${
-              isCompleted
-                ? 'border-[#B9E982]/70 bg-[#B9E982]/80 text-[#0B0D14]'
-                : isActive
-                  ? 'border-[#B9E982] bg-transparent text-[#B9E982] hover:bg-[#B9E982]/15'
-                  : 'border-[#8995A6] bg-transparent text-transparent hover:border-[#B9E982]'
+              isMissed
+                ? 'cursor-not-allowed border-[#E79582]/70 bg-[#4A2029] text-[#E79582]'
+                : isCompleted
+                  ? 'border-[#B9E982]/70 bg-[#B9E982]/80 text-[#0B0D14]'
+                  : isActive
+                    ? 'border-[#B9E982] bg-transparent text-[#B9E982] hover:bg-[#B9E982]/15'
+                    : 'border-[#8995A6] bg-transparent text-transparent hover:border-[#B9E982]'
             }`}
           >
-            <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+            {isMissed ? (
+              <AlertTriangle className="h-3 w-3" />
+            ) : (
+              <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+            )}
           </button>
 
           <div className="min-w-0 flex-1">
@@ -142,6 +155,13 @@ export function MissionItem({
                 </span>
               )}
 
+              {mission.seriesId && (
+                <span className="inline-flex items-center gap-1 rounded border border-[#B6A0F5]/40 bg-[#181A38] px-2 py-0.5 text-[11px] font-medium text-[#B6A0F5]">
+                  <Repeat className="h-2.5 w-2.5" />
+                  Daily
+                </span>
+              )}
+
               {isActive && (
                 <span className="inline-flex items-center gap-1.5 rounded border border-[#B9E982]/45 bg-[#0B0D14]/70 px-2 py-0.5 text-[11px] font-semibold text-[#B9E982]">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#B9E982]" aria-hidden="true" />
@@ -153,16 +173,24 @@ export function MissionItem({
                 <span className="text-[11px] font-medium text-[#B9E982]/80">Completed</span>
               )}
 
+              {isMissed && (
+                <span className="inline-flex items-center gap-1 rounded border border-[#E79582]/50 bg-[#4A2029] px-2 py-0.5 text-[11px] font-semibold text-[#E79582]">
+                  Missed
+                </span>
+              )}
+
               <span
                 className={`shrink-0 whitespace-nowrap font-numeric text-[11px] font-semibold ${
-                  isActive
-                    ? 'text-[#B9E982]'
-                    : isCompleted
-                      ? 'text-[#8995A6]'
-                      : 'text-[#EBC47F]'
+                  isMissed
+                    ? 'text-[#E79582]'
+                    : isActive
+                      ? 'text-[#B9E982]'
+                      : isCompleted
+                        ? 'text-[#8995A6]'
+                        : 'text-[#EBC47F]'
                 }`}
               >
-                +{MISSION_XP_REWARD} XP
+                {isMissed ? `-${MISSED_MISSION_XP_PENALTY} XP` : `+${MISSION_XP_REWARD} XP`}
               </span>
             </div>
 
@@ -193,7 +221,11 @@ export function MissionItem({
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 sm:pt-0.5">
-          {!isCompleted ? (
+          {isMissed ? (
+            <span className="rounded border border-[#E79582]/35 bg-[#2B151D] px-2.5 py-1 text-[11px] font-medium text-[#E79582]">
+              Deadline passed
+            </span>
+          ) : !isCompleted ? (
             <>
               <button
                 type="button"
@@ -234,25 +266,27 @@ export function MissionItem({
           )}
 
           <div className="flex items-center gap-0.5 pl-1">
-            <button
-              type="button"
-              onClick={() => onToggleAnchor(mission.id)}
-              aria-label={
-                mission.isAnchor
-                  ? `Remove Daily Anchor from "${mission.title}"`
-                  : `Mark "${mission.title}" as Daily Anchor`
-              }
-              aria-pressed={mission.isAnchor}
-              className={`rounded p-1.5 transition-colors ${
-                mission.isAnchor
-                  ? 'text-[#B9E982] hover:bg-[#29374B]'
-                  : 'text-[#8995A6] hover:bg-[#29374B] hover:text-[#F5F1E8]'
-              }`}
-            >
-              <Anchor className="h-3.5 w-3.5" />
-            </button>
+            {!isMissed && (
+              <button
+                type="button"
+                onClick={() => onToggleAnchor(mission.id)}
+                aria-label={
+                  mission.isAnchor
+                    ? `Remove Daily Anchor from "${mission.title}"`
+                    : `Mark "${mission.title}" as Daily Anchor`
+                }
+                aria-pressed={mission.isAnchor}
+                className={`rounded p-1.5 transition-colors ${
+                  mission.isAnchor
+                    ? 'text-[#B9E982] hover:bg-[#29374B]'
+                    : 'text-[#8995A6] hover:bg-[#29374B] hover:text-[#F5F1E8]'
+                }`}
+              >
+                <Anchor className="h-3.5 w-3.5" />
+              </button>
+            )}
 
-            {!isCompleted && (
+            {!isCompleted && !isMissed && (
               <button
                 type="button"
                 onClick={() => setRescheduleOpen((v) => !v)}
@@ -292,14 +326,16 @@ export function MissionItem({
               <Eye className="h-3.5 w-3.5" />
             </button>
 
-            <button
-              type="button"
-              onClick={() => onEdit(mission.id)}
-              aria-label={`Edit "${mission.title}"`}
-              className="rounded p-1.5 text-[#8995A6] transition-colors hover:bg-[#29374B] hover:text-[#F5F1E8]"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-            </button>
+            {!isMissed && (
+              <button
+                type="button"
+                onClick={() => onEdit(mission.id)}
+                aria-label={`Edit "${mission.title}"`}
+                className="rounded p-1.5 text-[#8995A6] transition-colors hover:bg-[#29374B] hover:text-[#F5F1E8]"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            )}
 
             {confirmDelete ? (
               <div className="ml-1 flex items-center gap-1 rounded border border-[#E79582]/50 bg-[#26131A] px-1.5 py-0.5 text-[#F5F1E8]">

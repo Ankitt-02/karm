@@ -4,11 +4,15 @@ import {
   DEFAULT_DAILY_ENTERTAINMENT_LIMIT,
   DEFAULT_FOCUS_MINUTES,
   FIXED_REWARD_MILESTONES,
+  MISSED_MISSION_XP_PENALTY,
   MISSION_XP_REWARD,
+  STREAK_SHIELD_MAX_INVENTORY,
+  STREAK_SHIELD_XP_COST,
   XP_PER_MINUTE,
 } from '@/lib/constants';
 import { isLikelyNetworkError, sendDesktopNotification } from '@/lib/desktop';
 import { getLocalDateKey, setActiveTimezone } from '@/lib/date';
+import { playEntertainmentEndBell, playFocusCompletionChime } from '@/lib/sound';
 import { accountabilityService } from '@/services/accountability.service';
 import { authService } from '@/services/auth.service';
 import { exchangeService } from '@/services/exchange.service';
@@ -30,7 +34,12 @@ import type {
   FocusSessionState,
   Mission,
   MissionCategory,
+  MissionEditScope,
+  MissionSeries,
+  MissionSeriesStatus,
+  RecurrenceType,
   RewardClaimRecord,
+  StreakShieldState,
   UserSettings,
   WorkspaceSection,
   XpTransaction,
@@ -45,29 +54,6 @@ function getErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-function playFocusCompletionChime() {
-  if (typeof window === 'undefined') return;
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(528, ctx.currentTime);
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.6);
-  } catch {
-    // Ignore audio context blocks in non-interactive environments
-  }
-}
-
 export interface AddMissionInput {
   title: string;
   description: string;
@@ -76,6 +62,7 @@ export interface AddMissionInput {
   scheduledDate: string;
   focusMinutes: number;
   status?: 'pending' | 'in_progress';
+  recurrence?: RecurrenceType;
 }
 
 export interface UpdateMissionInput {
@@ -86,6 +73,7 @@ export interface UpdateMissionInput {
   scheduledDate?: string;
   focusMinutes?: number;
   status?: 'pending' | 'in_progress';
+  editScope?: MissionEditScope;
 }
 
 export interface PurchaseResult {
@@ -125,10 +113,14 @@ interface KarmStore {
 
   // Server-backed Domain State
   missions: Mission[];
+  missionSeries: MissionSeries[];
   lifetimeXp: number;
   availableXp: number;
+  xpDebt: number;
   xpTransactions: XpTransaction[];
   qualifiedDates: string[];
+  shieldedDates: string[];
+  shield: StreakShieldState;
   longestStreak: number;
   currentCycle: number;
   cycleStreakOffset: number;
@@ -143,6 +135,7 @@ interface KarmStore {
   focusElapsedBaseSeconds: number;
   mediaBaseYoutubeSeconds: number;
   mediaBaseInstagramSeconds: number;
+  entTimerCompletedChimeKey: string | null;
   settings: UserSettings;
 
   // Auth & Sync Actions
@@ -179,6 +172,7 @@ interface KarmStore {
   // Missions
   addMission: (input: AddMissionInput) => Promise<boolean>;
   updateMission: (id: string, patch: UpdateMissionInput) => Promise<boolean>;
+  setSeriesStatus: (seriesId: string, status: MissionSeriesStatus) => Promise<boolean>;
   deleteMission: (id: string) => Promise<void>;
   toggleAnchor: (id: string) => Promise<void>;
   startMission: (id: string, openOverlay?: boolean) => Promise<void>;
@@ -212,6 +206,7 @@ interface KarmStore {
     platform: EntertainmentPlatform,
     minutes: number
   ) => Promise<PurchaseResult>;
+  purchaseStreakShield: () => Promise<PurchaseResult>;
   startEntertainmentSession: (platform: EntertainmentPlatform) => Promise<void>;
   pauseEntertainmentSession: () => Promise<void>;
   resumeEntertainmentSession: () => Promise<void>;
@@ -264,6 +259,14 @@ function emptySettings(): UserSettings {
   };
 }
 
+function emptyShield(): StreakShieldState {
+  return {
+    shieldCount: 0,
+    maxShields: STREAK_SHIELD_MAX_INVENTORY,
+    events: [],
+  };
+}
+
 export const useKarmStore = create<KarmStore>((set, get) => ({
   authStatus: 'loading',
   authUser: null,
@@ -290,10 +293,14 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
   inFlightActions: {},
 
   missions: [],
+  missionSeries: [],
   lifetimeXp: 0,
   availableXp: 0,
+  xpDebt: 0,
   xpTransactions: [],
   qualifiedDates: [],
+  shieldedDates: [],
+  shield: emptyShield(),
   longestStreak: 0,
   currentCycle: 1,
   cycleStreakOffset: 0,
@@ -308,6 +315,7 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
   focusElapsedBaseSeconds: 0,
   mediaBaseYoutubeSeconds: 0,
   mediaBaseInstagramSeconds: 0,
+  entTimerCompletedChimeKey: null,
   settings: emptySettings(),
 
   initializeAuth: () => {
@@ -351,10 +359,14 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
           authUser: null,
           authStatus: 'unauthenticated',
           missions: [],
+          missionSeries: [],
           lifetimeXp: 0,
           availableXp: 0,
+          xpDebt: 0,
           xpTransactions: [],
           qualifiedDates: [],
+          shieldedDates: [],
+          shield: emptyShield(),
           longestStreak: 0,
           currentCycle: 1,
           cycleStreakOffset: 0,
@@ -365,12 +377,13 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
           wallet: emptyWallet(getLocalDateKey()),
           focus: emptyFocus(),
           activeFocusSessionId: null,
+          entTimerCompletedChimeKey: null,
           dataLoading: false,
-  syncError: null,
-  networkOffline:
-    typeof navigator !== 'undefined' ? navigator.onLine === false : false,
-  lastSyncedAt: null,
-  localImportCandidate: null,
+          syncError: null,
+          networkOffline:
+            typeof navigator !== 'undefined' ? navigator.onLine === false : false,
+          lastSyncedAt: null,
+          localImportCandidate: null,
           localImportModalOpen: false,
           accountabilityModalOpen: false,
         });
@@ -423,23 +436,39 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
       const profileAndSettings = await settingsService.fetchProfileAndSettings(user.id);
       setActiveTimezone(profileAndSettings.settings.timezone);
 
-      // 1. Reconcile consistency for today & yesterday in user's configured timezone before reading state
-      await progressionService.reconcileConsistency([getLocalDateKey()]);
-      const [missions, progression, rewards, accountability, wallet, focusHydration] =
-        await Promise.all([
-          missionsService.fetchAll(user.id),
-          progressionService.fetchProgression(user.id),
-          rewardsService.fetchRewardsState(user.id),
-          accountabilityService.fetchAccountabilityState(user.id),
-          exchangeService.fetchWallet(
-            user.id,
-            profileAndSettings.settings.dailyEntertainmentLimitMinutes
-          ),
-          focusService.fetchActiveSession(
-            user.id,
-            profileAndSettings.settings.defaultFocusMinutes
-          ),
-        ]);
+      const todayKey = getLocalDateKey();
+      const targetGenDate =
+        !isInitialLoad && get().selectedDate > todayKey ? get().selectedDate : todayKey;
+
+      // 1. Ensure recurring daily occurrences exist up to today (or viewed future date) before missed/streak checks
+      await missionsService.ensureDailyOccurrencesTx(targetGenDate);
+      // 2. Apply idempotent -25 XP missed mission penalties & reconcile streaks / Streak Shield auto-use
+      const missedRes = await missionsService.reconcileMissedMissionsTx();
+
+      const prevShieldCount = get().shield.shieldCount;
+      const [
+        missions,
+        missionSeries,
+        progression,
+        rewards,
+        accountability,
+        wallet,
+        focusHydration,
+      ] = await Promise.all([
+        missionsService.fetchAll(user.id),
+        missionsService.fetchSeries(user.id),
+        progressionService.fetchProgression(user.id),
+        rewardsService.fetchRewardsState(user.id),
+        accountabilityService.fetchAccountabilityState(user.id),
+        exchangeService.fetchWallet(
+          user.id,
+          profileAndSettings.settings.dailyEntertainmentLimitMinutes
+        ),
+        focusService.fetchActiveSession(
+          user.id,
+          profileAndSettings.settings.defaultFocusMinutes
+        ),
+      ]);
 
       const missionsById = new Map(missions.map((m) => [m.id, m.title]));
       const focusHistory = await focusService.fetchHistory(user.id, missionsById);
@@ -457,16 +486,35 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
         profileAndSettings.profile?.local_import_completed_at == null;
       const localCandidate = shouldOfferImport ? importService.detectLocalData() : null;
 
+      let penaltyBanner = get().statusBanner;
+      if (missedRes.penalizedCount > 0) {
+        const totalPenalty = missedRes.penalizedCount * MISSED_MISSION_XP_PENALTY;
+        const list = missedRes.penalizedTitles.slice(0, 2).join(', ');
+        const suffix = missedRes.penalizedTitles.length > 2 ? '…' : '';
+        penaltyBanner = `Missed mission penalty applied (-${totalPenalty} XP across ${missedRes.penalizedCount} mission${missedRes.penalizedCount > 1 ? 's' : ''}: ${list}${suffix}).`;
+        void sendDesktopNotification('Missed Mission Penalty', penaltyBanner);
+      } else if (
+        prevShieldCount === 1 &&
+        progression.shield.shieldCount === 0 &&
+        progression.shield.lastProtectedDate
+      ) {
+        penaltyBanner = `Streak Shield consumed — protected your streak for ${progression.shield.lastProtectedDate}.`;
+      }
+
       set({
         dataLoading: false,
         networkOffline: false,
         lastSyncedAt: new Date().toISOString(),
-        ...(isInitialLoad ? { selectedDate: getLocalDateKey() } : {}),
+        ...(isInitialLoad ? { selectedDate: todayKey } : {}),
         missions,
+        missionSeries,
         lifetimeXp: progression.lifetimeXp,
         availableXp: progression.availableXp,
+        xpDebt: progression.xpDebt,
         xpTransactions: progression.xpTransactions,
         qualifiedDates: progression.qualifiedDates,
+        shieldedDates: progression.shieldedDates,
+        shield: progression.shield,
         longestStreak: progression.longestStreak,
         currentCycle: rewards.currentCycle,
         cycleStreakOffset: rewards.cycleStreakOffset,
@@ -488,6 +536,7 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
         settings: profileAndSettings.settings,
         localImportCandidate: localCandidate,
         localImportModalOpen: Boolean(localCandidate),
+        statusBanner: penaltyBanner,
       });
     } catch (err) {
       const offline = isLikelyNetworkError(err);
@@ -577,7 +626,21 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
   },
 
   setActiveSection: (activeSection) => set({ activeSection }),
-  setSelectedDate: (selectedDate) => set({ selectedDate }),
+  setSelectedDate: (selectedDate) => {
+    set({ selectedDate });
+    const user = get().authUser;
+    if (user && selectedDate >= getLocalDateKey()) {
+      void missionsService
+        .ensureDailyOccurrencesTx(selectedDate)
+        .then((created) => {
+          if (created > 0) {
+            return get().hydrateUserData(user, false);
+          }
+          return undefined;
+        })
+        .catch(() => undefined);
+    }
+  },
   setFocusOverlayOpen: (focusOverlayOpen) => set({ focusOverlayOpen }),
   setAccountabilityModalOpen: (accountabilityModalOpen) => set({ accountabilityModalOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
@@ -603,10 +666,18 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
     const nextOrder = sameDay.reduce((max, m) => Math.max(max, m.order), -1) + 1;
 
     try {
-      const created = await missionsService.createMission(user.id, {
-        ...input,
-        order: nextOrder,
-      });
+      const created =
+        input.recurrence === 'daily'
+          ? (
+              await missionsService.createRecurringMissionTx({
+                ...input,
+                order: nextOrder,
+              })
+            ).mission
+          : await missionsService.createMission(user.id, {
+              ...input,
+              order: nextOrder,
+            });
       if (input.status === 'in_progress') {
         await focusService.startOrResumeForMission(
           user.id,
@@ -615,7 +686,13 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
           created.focusMinutes * 60
         );
       }
-      set({ networkOffline: false, statusBanner: `Mission added: ${created.title}` });
+      set({
+        networkOffline: false,
+        statusBanner:
+          input.recurrence === 'daily'
+            ? `Daily recurring mission added: ${created.title}`
+            : `Mission added: ${created.title}`,
+      });
       await get().hydrateUserData(user, false);
       return true;
     } catch (err) {
@@ -634,6 +711,10 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
     const user = get().authUser;
     const existing = get().missions.find((m) => m.id === id);
     if (!user || !existing) return false;
+    if (existing.status === 'missed') {
+      set({ syncError: 'Missed missions cannot be edited after penalty application.' });
+      return false;
+    }
 
     const affected = [existing.scheduledDate];
     if (patch.scheduledDate && patch.scheduledDate !== existing.scheduledDate) {
@@ -641,8 +722,28 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
     }
 
     try {
-      await missionsService.updateMission(id, patch, affected);
-      set({ networkOffline: false, statusBanner: `Mission updated.` });
+      if (existing.seriesId && patch.editScope) {
+        await missionsService.updateMissionSeriesTx(id, patch.editScope, {
+          title: patch.title ?? existing.title,
+          description: patch.description ?? existing.description,
+          category: patch.category ?? existing.category,
+          isAnchor: patch.isAnchor ?? existing.isAnchor,
+          scheduledDate: patch.scheduledDate ?? existing.scheduledDate,
+          focusMinutes: patch.focusMinutes ?? existing.focusMinutes,
+          status:
+            patch.status ??
+            (existing.status === 'in_progress' ? 'in_progress' : 'pending'),
+        });
+      } else {
+        await missionsService.updateMission(id, patch, affected);
+      }
+      set({
+        networkOffline: false,
+        statusBanner:
+          existing.seriesId && patch.editScope === 'series_from_today'
+            ? 'Recurring mission series updated from today onwards.'
+            : 'Mission updated.',
+      });
       await get().hydrateUserData(user, false);
       return true;
     } catch (err) {
@@ -653,6 +754,26 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
           ? 'Unable to reach Supabase. Changes not saved — your input is preserved.'
           : getErrorMessage(err, 'Failed to update mission.'),
       });
+      return false;
+    }
+  },
+
+  setSeriesStatus: async (seriesId, status) => {
+    const user = get().authUser;
+    if (!user) return false;
+    try {
+      await missionsService.setSeriesStatusTx(seriesId, status);
+      const label =
+        status === 'paused'
+          ? 'Recurring mission paused. Historical records and XP preserved.'
+          : status === 'ended'
+            ? 'Recurring mission stopped permanently. Historical records preserved.'
+            : 'Recurring mission resumed for today onwards.';
+      set({ networkOffline: false, statusBanner: label });
+      await get().hydrateUserData(user, false);
+      return true;
+    } catch (err) {
+      set({ syncError: getErrorMessage(err, 'Failed to update recurring schedule.') });
       return false;
     }
   },
@@ -742,7 +863,7 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
   completeMission: async (id) => {
     const user = get().authUser;
     const target = get().missions.find((m) => m.id === id);
-    if (!user || !target || target.status === 'completed') return;
+    if (!user || !target || target.status === 'completed' || target.status === 'missed') return;
 
     const lockKey = `complete:${id}`;
     if (get().inFlightActions[lockKey]) return;
@@ -760,9 +881,12 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
         set({ focusOverlayOpen: false });
       }
 
+      const netAvailable = MISSION_XP_REWARD - res.repaidDebt;
       set({
         statusBanner: res.xpAwardedNow
-          ? `Mission completed — +${MISSION_XP_REWARD} XP added to your balance.`
+          ? res.repaidDebt > 0
+            ? `Mission completed (+${MISSION_XP_REWARD} XP earned; ${res.repaidDebt} XP applied toward XP debt, +${netAvailable} Available XP).`
+            : `Mission completed — +${MISSION_XP_REWARD} XP added to your balance.`
           : 'Mission marked complete (XP already awarded previously).',
       });
 
@@ -817,7 +941,7 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
   rescheduleMission: async (id, newDateKey) => {
     const user = get().authUser;
     const target = get().missions.find((m) => m.id === id);
-    if (!user || !target || target.scheduledDate === newDateKey) return;
+    if (!user || !target || target.scheduledDate === newDateKey || target.status === 'missed') return;
 
     const targetDay = get().missions.filter((m) => m.scheduledDate === newDateKey);
     const nextOrder = targetDay.reduce((max, m) => Math.max(max, m.order), -1) + 1;
@@ -844,7 +968,9 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
     if (!user) return;
     const todayKey = getLocalDateKey();
     const overdue = get().missions.filter(
-      (m) => m.scheduledDate < todayKey && m.status !== 'completed'
+      (m) =>
+        m.scheduledDate < todayKey &&
+        (m.status === 'pending' || m.status === 'in_progress')
     );
     if (overdue.length === 0) return;
 
@@ -1214,14 +1340,44 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
     }
   },
 
+  purchaseStreakShield: async () => {
+    const user = get().authUser;
+    if (!user) return { ok: false, error: 'Authentication required.' };
+    const state = get();
+    if (state.shield.shieldCount >= STREAK_SHIELD_MAX_INVENTORY) {
+      return {
+        ok: false,
+        error: 'You already own 1 active Streak Shield (maximum inventory is 1).',
+      };
+    }
+    if (state.availableXp < STREAK_SHIELD_XP_COST) {
+      return {
+        ok: false,
+        error: `Insufficient available XP. Streak Shield costs ${STREAK_SHIELD_XP_COST.toLocaleString()} XP (you have ${state.availableXp.toLocaleString()} XP).`,
+      };
+    }
+
+    try {
+      await exchangeService.purchaseStreakShieldTx();
+      set({
+        statusBanner: `Streak Shield equipped (${STREAK_SHIELD_XP_COST.toLocaleString()} XP). Protects 1 missed day automatically.`,
+      });
+      await get().hydrateUserData(user, false);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: getErrorMessage(err, 'Failed to purchase Streak Shield.') };
+    }
+  },
+
   startEntertainmentSession: async (platform) => {
     const user = get().authUser;
     if (!user) return;
     try {
+      set({ entTimerCompletedChimeKey: null });
       await exchangeService.controlSessionTx('start', platform);
       await get().hydrateUserData(user, false);
     } catch (err) {
-      set({ syncError: err instanceof Error ? err.message : 'Failed to start media session.' });
+      set({ syncError: getErrorMessage(err, 'Failed to start media session.') });
     }
   },
 
@@ -1232,7 +1388,7 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
       await exchangeService.controlSessionTx('pause', get().wallet.timer.activePlatform);
       await get().hydrateUserData(user, false);
     } catch (err) {
-      set({ syncError: err instanceof Error ? err.message : 'Failed to pause media session.' });
+      set({ syncError: getErrorMessage(err, 'Failed to pause media session.') });
     }
   },
 
@@ -1240,10 +1396,11 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
     const user = get().authUser;
     if (!user) return;
     try {
+      set({ entTimerCompletedChimeKey: null });
       await exchangeService.controlSessionTx('resume', get().wallet.timer.activePlatform);
       await get().hydrateUserData(user, false);
     } catch (err) {
-      set({ syncError: err instanceof Error ? err.message : 'Failed to resume media session.' });
+      set({ syncError: getErrorMessage(err, 'Failed to resume media session.') });
     }
   },
 
@@ -1254,12 +1411,19 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
       await exchangeService.controlSessionTx('stop', get().wallet.timer.activePlatform);
       await get().hydrateUserData(user, false);
     } catch (err) {
-      set({ syncError: err instanceof Error ? err.message : 'Failed to end media session.' });
+      set({ syncError: getErrorMessage(err, 'Failed to end media session.') });
     }
   },
 
   tickEntertainmentTimer: (nowMs = Date.now()) => {
-    const { wallet, mediaBaseYoutubeSeconds, mediaBaseInstagramSeconds, authUser } = get();
+    const {
+      wallet,
+      mediaBaseYoutubeSeconds,
+      mediaBaseInstagramSeconds,
+      authUser,
+      entTimerCompletedChimeKey,
+      settings,
+    } = get();
     const { activePlatform, isRunning, lastTickAtMs } = wallet.timer;
     if (!isRunning || !activePlatform || lastTickAtMs === null) return;
 
@@ -1276,12 +1440,19 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
     if (nextRemaining === prevShown) return;
 
     if (nextRemaining === 0) {
+      const sessionKey = `${activePlatform}:${lastTickAtMs}`;
+      if (entTimerCompletedChimeKey === sessionKey) return;
+
       const finishedLabel = activePlatform === 'youtube' ? 'YouTube' : 'Instagram';
+      if (settings.soundChimeEnabled) {
+        playEntertainmentEndBell();
+      }
       void sendDesktopNotification(
         'Earned Media Time Depleted',
-        `Your ${finishedLabel} time allowance has reached 00:00.`
+        `Your ${finishedLabel} allowance reached 00:00.`
       );
       set({
+        entTimerCompletedChimeKey: sessionKey,
         wallet: {
           ...wallet,
           youtubeSecondsRemaining:
@@ -1295,9 +1466,7 @@ export const useKarmStore = create<KarmStore>((set, get) => ({
             sessionElapsedSeconds: 0,
           },
         },
-        statusBanner: `${
-          activePlatform === 'youtube' ? 'YouTube' : 'Instagram'
-        } session ended — earned time depleted.`,
+        statusBanner: `${finishedLabel} timer reached 00:00 — earned time depleted.`,
       });
       if (authUser) {
         void exchangeService.reconcileWalletTx().then(() => get().hydrateUserData(authUser, false));

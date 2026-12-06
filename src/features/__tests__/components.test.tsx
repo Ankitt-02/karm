@@ -32,8 +32,16 @@ function resetStoreForUiTests() {
     syncError: null,
     lifetimeXp: 250,
     availableXp: 150,
+    xpDebt: 0,
     longestStreak: 7,
     qualifiedDates: [],
+    shieldedDates: [],
+    shield: {
+      shieldCount: 0,
+      maxShields: 1,
+      events: [],
+    },
+    missionSeries: [],
     currentCycle: 1,
     cycleStreakOffset: 0,
     claimedMilestoneIdsInCycle: [],
@@ -350,5 +358,89 @@ describe('KARM UI Components & Workflows', () => {
 
     await user.click(confirmBtn);
     expect(restoreSpy).toHaveBeenCalledWith('replace');
+  });
+
+  it('supports Streak Shield inventory/confirmation in TimeExchangeSection and compact Consistency Map states', async () => {
+    const user = userEvent.setup();
+    const shieldSpy = vi.fn().mockResolvedValue({ ok: true });
+    useKarmStore.setState({
+      availableXp: 1600,
+      xpDebt: 25,
+      qualifiedDates: [addLocalDays(todayKey, -2)],
+      shieldedDates: [addLocalDays(todayKey, -1)],
+      shield: {
+        shieldCount: 0,
+        maxShields: 1,
+        events: [],
+      },
+      purchaseStreakShield: shieldSpy,
+    });
+
+    const { unmount } = render(<TimeExchangeSection />);
+    await user.click(screen.getByRole('button', { name: /Buy Streak Shield/i }));
+    expect(
+      screen.getByRole('region', { name: /Confirm Streak Shield purchase/i })
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Confirm & Equip Shield/i }));
+    expect(shieldSpy).toHaveBeenCalledTimes(1);
+    unmount();
+
+    useKarmStore.setState({
+      shield: { shieldCount: 1, maxShields: 1, events: [] },
+    });
+    const { unmount: unmountOwned } = render(<TimeExchangeSection />);
+    expect(
+      screen.getByRole('button', { name: /Shield Equipped \(Max 1 Held\)/i })
+    ).toBeDisabled();
+    unmountOwned();
+
+    render(<ProgressionSection />);
+    expect(screen.getByText('Shield-Protected')).toBeInTheDocument();
+    expect(screen.getByText(/XP Debt: 25 XP/i)).toBeInTheDocument();
+  });
+
+  it('supports daily recurrence selector on MissionModal and missed status filter in DailyWorkspace', async () => {
+    const user = userEvent.setup();
+    const addSpy = vi.fn().mockResolvedValue(true);
+    useKarmStore.setState({
+      missionModalOpen: true,
+      editingMissionId: null,
+      addMission: addSpy,
+      missions: [
+        {
+          id: 'm-missed',
+          title: 'Overdue Task',
+          description: '',
+          category: 'Deep Work',
+          status: 'missed',
+          isAnchor: false,
+          scheduledDate: todayKey,
+          focusMinutes: 25,
+          order: 0,
+          xpAwarded: false,
+          createdAt: '2026-12-05T10:00:00.000Z',
+        },
+      ],
+    });
+
+    const { unmount } = render(<MissionModal />);
+    await user.type(screen.getByLabelText(/Mission title/i), 'Daily Reading');
+    await user.click(screen.getByText('Every day'));
+    await user.click(screen.getByRole('button', { name: /Add mission/i }));
+    expect(addSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Daily Reading',
+        recurrence: 'daily',
+      })
+    );
+    unmount();
+
+    render(<DailyWorkspace />);
+    const missedTab = screen.getByRole('button', { name: 'Missed' });
+    expect(missedTab).toBeInTheDocument();
+    expect(screen.getAllByText('Missed').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('-25 XP')).toBeInTheDocument();
+    await user.click(missedTab);
+    expect(screen.getByText('Overdue Task')).toBeInTheDocument();
   });
 });

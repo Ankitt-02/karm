@@ -243,7 +243,7 @@ export function SettingsModal() {
             />
             <label htmlFor={chimeId} className="flex cursor-pointer items-center gap-2 text-[#F5F2EA]">
               <Volume2 className="h-3.5 w-3.5 text-[#B9E982]" />
-              Play subtle audio chime when a focus timer finishes
+              Play subtle audio chime when focus or entertainment timers finish
             </label>
           </div>
         </section>

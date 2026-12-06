@@ -7,11 +7,12 @@ import {
   Clock,
   Flame,
   History,
+  Shield,
   ShieldAlert,
   Sparkles,
   Trophy,
 } from 'lucide-react';
-import { MISSION_CATEGORIES, MISSION_XP_REWARD } from '@/lib/constants';
+import { MISSED_MISSION_XP_PENALTY, MISSION_CATEGORIES, MISSION_XP_REWARD } from '@/lib/constants';
 import {
   addLocalDays,
   formatDurationMMSS,
@@ -28,8 +29,11 @@ import { useKarmStore } from '@/store/useKarmStore';
 export function ProgressionSection() {
   const lifetimeXp = useKarmStore((s) => s.lifetimeXp);
   const availableXp = useKarmStore((s) => s.availableXp);
+  const xpDebt = useKarmStore((s) => s.xpDebt);
   const longestStreak = useKarmStore((s) => s.longestStreak);
   const qualifiedDates = useKarmStore((s) => s.qualifiedDates);
+  const shieldedDates = useKarmStore((s) => s.shieldedDates);
+  const shield = useKarmStore((s) => s.shield);
   const missions = useKarmStore((s) => s.missions);
   const xpTransactions = useKarmStore((s) => s.xpTransactions);
   const focusHistory = useKarmStore((s) => s.focusHistory);
@@ -42,13 +46,14 @@ export function ProgressionSection() {
   const [selectedMapDate, setSelectedMapDate] = useState<string>(todayKey);
   const [ledgerFilter, setLedgerFilter] = useState<'all' | 'earned' | 'spent'>('all');
 
-  const currentStreak = computeCurrentStreak(qualifiedDates, todayKey);
+  const currentStreak = computeCurrentStreak(qualifiedDates, todayKey, shieldedDates);
   const todayQualified = isDateAnchorQualified(missions, todayKey);
   const levelInfo = computeLevelFromXp(lifetimeXp);
   const spentXp = Math.max(0, lifetimeXp - availableXp);
 
   const heatmapWeeks = useMemo(() => {
     const qualifiedSet = new Set(qualifiedDates);
+    const shieldedSet = new Set(shieldedDates);
     const brokenDatesSet = new Set<string>();
     if (activeProtocol) brokenDatesSet.add(activeProtocol.triggeredDate);
     accountabilityHistory.forEach((p) => brokenDatesSet.add(p.triggeredDate));
@@ -62,6 +67,7 @@ export function ProgressionSection() {
       days: {
         dateKey: string;
         qualified: boolean;
+        shielded: boolean;
         streakBreak: boolean;
         isToday: boolean;
         isFuture: boolean;
@@ -78,6 +84,7 @@ export function ProgressionSection() {
         days.push({
           dateKey,
           qualified: qualifiedSet.has(dateKey),
+          shielded: shieldedSet.has(dateKey),
           streakBreak: brokenDatesSet.has(dateKey),
           isToday: dateKey === todayKey,
           isFuture: dateKey > todayKey,
@@ -86,14 +93,19 @@ export function ProgressionSection() {
       weeks.push({ weekLabel, days });
     }
     return weeks;
-  }, [qualifiedDates, activeProtocol, accountabilityHistory, todayKey]);
+  }, [qualifiedDates, shieldedDates, activeProtocol, accountabilityHistory, todayKey]);
 
   const selectedDayDetails = useMemo(() => {
     const dayMissions = missions.filter((m) => m.scheduledDate === selectedMapDate);
     const completed = dayMissions.filter((m) => m.status === 'completed');
+    const missed = dayMissions.filter((m) => m.status === 'missed');
     const anchors = dayMissions.filter((m) => m.isAnchor);
     const anchorsDone = anchors.filter((m) => m.status === 'completed').length;
     const isQualified = qualifiedDates.includes(selectedMapDate);
+    const isShielded = shieldedDates.includes(selectedMapDate);
+    const isBreak =
+      activeProtocol?.triggeredDate === selectedMapDate ||
+      accountabilityHistory.some((p) => p.triggeredDate === selectedMapDate);
     const xpDay = xpTransactions
       .filter((t) => t.localDate === selectedMapDate && t.type === 'earned')
       .reduce((sum, t) => sum + t.amount, 0);
@@ -101,12 +113,23 @@ export function ProgressionSection() {
     return {
       totalMissions: dayMissions.length,
       completedMissions: completed.length,
+      missedMissions: missed,
       totalAnchors: anchors.length,
       anchorsDone,
       isQualified,
+      isShielded,
+      isBreak,
       xpDay,
     };
-  }, [missions, qualifiedDates, xpTransactions, selectedMapDate]);
+  }, [
+    missions,
+    qualifiedDates,
+    shieldedDates,
+    activeProtocol,
+    accountabilityHistory,
+    xpTransactions,
+    selectedMapDate,
+  ]);
 
   const stats = useMemo(() => {
     const totalMissions = missions.length;
@@ -280,135 +303,189 @@ export function ProgressionSection() {
               Qualified
             </span>
             <span className="inline-flex items-center gap-1.5">
+              <span className="h-3 w-3 rounded-[3px] border border-[#80D8D5] bg-[#123D4A]" />
+              Shield-Protected
+            </span>
+            <span className="inline-flex items-center gap-1.5">
               <span className="h-3 w-3 rounded-[3px] border border-[#E79582] bg-[#4A2029]" />
-              Streak Broken
+              Missed / Streak Broken
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-3 w-3 rounded-[3px] border border-[#484A85] bg-[#101229]" />
-              Unqualified
+              Future / Unqualified
             </span>
           </div>
         </div>
 
-        <div className="mt-5 overflow-x-auto pb-2">
-          <div className="inline-flex min-w-full gap-3">
-            <div className="grid grid-rows-7 gap-1.5 pt-6 font-numeric text-[10px] text-[#8995A6]">
-              <span>Mon</span>
-              <span className="opacity-0">Tue</span>
-              <span>Wed</span>
-              <span className="opacity-0">Thu</span>
-              <span>Fri</span>
-              <span className="opacity-0">Sat</span>
-              <span>Sun</span>
-            </div>
+        <div className="mt-4 grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+          <div className="overflow-x-auto pb-1 lg:col-span-6">
+            <div className="inline-flex w-fit gap-2.5">
+              <div className="grid grid-rows-7 gap-1.5 pt-5 font-numeric text-[10px] leading-4 text-[#8995A6]">
+                <span>Mon</span>
+                <span className="opacity-0">Tue</span>
+                <span>Wed</span>
+                <span className="opacity-0">Thu</span>
+                <span>Fri</span>
+                <span className="opacity-0">Sat</span>
+                <span>Sun</span>
+              </div>
 
-            <div className="grid flex-1 grid-cols-12 gap-2">
-              {heatmapWeeks.map((week, wIdx) => (
-                <div key={week.weekLabel} className="space-y-1.5">
-                  <div className="h-4 text-center font-numeric text-[10px] text-[#8995A6]">
-                    {wIdx % 3 === 0 ? week.weekLabel : ''}
-                  </div>
-                  <div className="grid grid-rows-7 gap-1.5">
-                    {week.days.map((day) => {
-                      const isSelected = selectedMapDate === day.dateKey;
-                      return (
-                        <button
-                          key={day.dateKey}
-                          type="button"
-                          disabled={day.isFuture}
-                          onClick={() => setSelectedMapDate(day.dateKey)}
-                          title={`${formatShortDate(day.dateKey)} — ${
-                            day.isFuture
-                              ? 'Future'
-                              : day.qualified
-                                ? 'Qualified'
-                                : day.streakBreak
-                                  ? 'Streak Broken'
-                                  : 'Unqualified'
-                          }`}
-                          aria-label={`${formatShortDate(day.dateKey)}: ${
-                            day.qualified
-                              ? 'Qualified'
+              <div className="grid w-fit grid-cols-12 gap-1.5">
+                {heatmapWeeks.map((week, wIdx) => (
+                  <div key={week.weekLabel} className="space-y-1.5">
+                    <div className="h-3.5 text-center font-numeric text-[9px] text-[#8995A6]">
+                      {wIdx % 3 === 0 ? week.weekLabel : ''}
+                    </div>
+                    <div className="grid grid-rows-7 gap-1.5">
+                      {week.days.map((day) => {
+                        const isSelected = selectedMapDate === day.dateKey;
+                        const statusLabel = day.isFuture
+                          ? 'Future'
+                          : day.qualified
+                            ? 'Qualified'
+                            : day.shielded
+                              ? 'Shield-Protected'
                               : day.streakBreak
                                 ? 'Streak Broken'
-                                : 'Unqualified'
-                          }`}
-                          className={`aspect-square w-full min-w-[20px] rounded-[4px] border transition-all ${
-                            day.isFuture
-                              ? 'cursor-default border-transparent bg-[#101229]/40'
-                              : day.qualified
-                                ? 'border-[#B9E982] bg-[#B9E982] hover:bg-[#C9F09C]'
-                                : day.streakBreak
-                                  ? 'border-[#E79582] bg-[#4A2029] hover:border-[#F0AA99]'
-                                  : 'border-[#393C6E] bg-[#101229] hover:border-[#B6A0F5]'
-                          } ${
-                            isSelected
-                              ? 'ring-2 ring-[#F5F1E8] ring-offset-1 ring-offset-[#181A38]'
-                              : day.isToday
-                                ? 'ring-1 ring-[#B6A0F5]'
-                                : ''
-                          }`}
-                        />
-                      );
-                    })}
+                                : 'Unqualified';
+                        return (
+                          <button
+                            key={day.dateKey}
+                            type="button"
+                            disabled={day.isFuture}
+                            onClick={() => setSelectedMapDate(day.dateKey)}
+                            onMouseEnter={() => {
+                              if (!day.isFuture) setSelectedMapDate(day.dateKey);
+                            }}
+                            title={`${formatShortDate(day.dateKey)} — ${statusLabel}`}
+                            aria-label={`${formatShortDate(day.dateKey)}: ${statusLabel}`}
+                            className={`h-4 w-4 rounded-[3px] border transition-colors sm:h-[18px] sm:w-[18px] ${
+                              day.isFuture
+                                ? 'cursor-default border-transparent bg-[#101229]/40'
+                                : day.qualified
+                                  ? 'border-[#B9E982] bg-[#B9E982] hover:bg-[#C9F09C]'
+                                  : day.shielded
+                                    ? 'border-[#80D8D5] bg-[#123D4A] hover:border-[#A6ECEA]'
+                                    : day.streakBreak
+                                      ? 'border-[#E79582] bg-[#4A2029] hover:border-[#F0AA99]'
+                                      : 'border-[#393C6E] bg-[#101229] hover:border-[#B6A0F5]'
+                            } ${
+                              isSelected
+                                ? 'ring-2 ring-[#F5F1E8] ring-offset-1 ring-offset-[#181A38]'
+                                : day.isToday
+                                  ? 'ring-1 ring-[#B6A0F5]'
+                                  : ''
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
                   </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3 lg:col-span-6">
+            <div className="rounded-lg border border-[#484A85] bg-[#101229] px-4 py-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-semibold text-[#F5F1E8]">
+                    {formatEditorialDate(selectedMapDate)}
+                  </p>
+                  <p className="mt-0.5 text-[#B3BDCC]">
+                    {selectedDayDetails.totalMissions > 0 ? (
+                      <>
+                        <span className="font-numeric text-[#F5F1E8]">
+                          {selectedDayDetails.completedMissions}/{selectedDayDetails.totalMissions}
+                        </span>{' '}
+                        missions ·{' '}
+                        <span className="font-numeric text-[#F5F1E8]">
+                          {selectedDayDetails.anchorsDone}/{selectedDayDetails.totalAnchors}
+                        </span>{' '}
+                        anchors
+                      </>
+                    ) : selectedDayDetails.isQualified ? (
+                      'Historical qualified consistency day recorded'
+                    ) : selectedDayDetails.isShielded ? (
+                      'Streak Shield protected continuity on this missed day'
+                    ) : (
+                      'No missions logged for this date'
+                    )}
+                  </p>
                 </div>
-              ))}
-            </div>
-          </div>
-        </div>
+                <div className="flex items-center gap-2.5">
+                  {selectedDayDetails.xpDay > 0 && (
+                    <span className="font-numeric font-semibold text-[#B9E982]">
+                      +{selectedDayDetails.xpDay} XP
+                    </span>
+                  )}
+                  <span
+                    className={`rounded px-2.5 py-1 text-[11px] font-semibold ${
+                      selectedDayDetails.isQualified
+                        ? 'bg-[#B9E982] text-[#0B0D14]'
+                        : selectedDayDetails.isShielded
+                          ? 'bg-[#80D8D5] text-[#0B0D14]'
+                          : selectedDayDetails.isBreak
+                            ? 'bg-[#4A2029] text-[#E79582]'
+                            : 'bg-[#22254D] text-[#B3BDCC]'
+                    }`}
+                  >
+                    {selectedDayDetails.isQualified
+                      ? 'Qualified Day'
+                      : selectedDayDetails.isShielded
+                        ? 'Shield-Protected'
+                        : selectedDayDetails.isBreak
+                          ? 'Streak Broken'
+                          : 'Not Qualified'}
+                  </span>
+                </div>
+              </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-4 border-t border-[#484A85]/70 pt-4 lg:grid-cols-12">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#484A85] bg-[#101229] px-4 py-3 text-xs lg:col-span-8">
-            <div>
-              <p className="font-semibold text-[#F5F1E8]">
-                {formatEditorialDate(selectedMapDate)}
-              </p>
-              <p className="mt-0.5 text-[#B3BDCC]">
-                {selectedDayDetails.totalMissions > 0 ? (
-                  <>
-                    <span className="font-numeric text-[#F5F1E8]">
-                      {selectedDayDetails.completedMissions}/{selectedDayDetails.totalMissions}
-                    </span>{' '}
-                    missions ·{' '}
-                    <span className="font-numeric text-[#F5F1E8]">
-                      {selectedDayDetails.anchorsDone}/{selectedDayDetails.totalAnchors}
-                    </span>{' '}
-                    anchors
-                  </>
-                ) : selectedDayDetails.isQualified ? (
-                  'Historical qualified consistency day recorded'
-                ) : (
-                  'No missions logged for this date'
-                )}
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              {selectedDayDetails.xpDay > 0 && (
-                <span className="font-numeric font-semibold text-[#B9E982]">
-                  +{selectedDayDetails.xpDay} XP
-                </span>
+              {selectedDayDetails.isShielded && (
+                <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-[#80D8D5]">
+                  <Shield className="h-3.5 w-3.5" />
+                  Streak Shield automatically consumed on {selectedMapDate}.
+                </p>
               )}
-              <span
-                className={`rounded px-2.5 py-1 text-[11px] font-semibold ${
-                  selectedDayDetails.isQualified
-                    ? 'bg-[#B9E982] text-[#0B0D14]'
-                    : 'bg-[#22254D] text-[#B3BDCC]'
-                }`}
-              >
-                {selectedDayDetails.isQualified ? 'Qualified Day' : 'Not Qualified'}
-              </span>
-            </div>
-          </div>
 
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-[#484A85] bg-[#101229] px-4 py-3 text-xs lg:col-span-4">
-            <div className="flex items-center gap-2 text-[#B3BDCC]">
-              <ShieldAlert className="h-4 w-4 text-[#E79582]" />
-              <span>Broken Streaks Recorded</span>
+              {selectedDayDetails.missedMissions.length > 0 && (
+                <div className="mt-2.5 border-t border-[#484A85]/60 pt-2">
+                  <p className="text-[11px] font-semibold text-[#E79582]">
+                    Missed missions (-{selectedDayDetails.missedMissions.length * MISSED_MISSION_XP_PENALTY} XP):
+                  </p>
+                  <ul className="mt-1 space-y-0.5 text-[11px] text-[#B3BDCC]">
+                    {selectedDayDetails.missedMissions.slice(0, 3).map((m) => (
+                      <li key={m.id} className="truncate">
+                        • {m.title}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
-            <span className="font-numeric text-base font-semibold text-[#E79582]">
-              {brokenCount}
-            </span>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[#484A85] bg-[#101229] px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-[#B3BDCC]">
+                  <Shield className="h-4 w-4 text-[#80D8D5]" />
+                  <span>Streak Shield</span>
+                </div>
+                <span className="font-numeric text-sm font-semibold text-[#80D8D5]">
+                  {shield.shieldCount}/{shield.maxShields}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[#484A85] bg-[#101229] px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-[#B3BDCC]">
+                  <ShieldAlert className="h-4 w-4 text-[#E79582]" />
+                  <span>Broken Streaks</span>
+                </div>
+                <span className="font-numeric text-sm font-semibold text-[#E79582]">
+                  {brokenCount}
+                </span>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -504,9 +581,14 @@ export function ProgressionSection() {
         className="rounded-xl border border-[#484A85] bg-[#181A38] p-6"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#484A85]/70 pb-4">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
             <History className="h-4 w-4 text-[#B6A0F5]" />
             <h2 className="font-editorial text-2xl text-[#F5F1E8]">XP Ledger</h2>
+            {xpDebt > 0 && (
+              <span className="rounded border border-[#E79582]/50 bg-[#26131A] px-2.5 py-0.5 font-numeric text-[11px] font-semibold text-[#E79582]">
+                XP Debt: {xpDebt} XP (repaid from next earned XP)
+              </span>
+            )}
           </div>
 
           <div className="inline-flex rounded-md border border-[#484A85] bg-[#101229] p-0.5 text-xs">
@@ -535,6 +617,8 @@ export function ProgressionSection() {
           <ul className="divide-y divide-[#484A85]/55">
             {filteredTransactions.slice(0, 25).map((tx) => {
               const isEarned = tx.type === 'earned';
+              const isPenalty = tx.sourceType === 'missed_task_penalty';
+              const isShieldPurchase = tx.sourceType === 'streak_shield_purchase';
               return (
                 <li
                   key={tx.id}
@@ -543,13 +627,19 @@ export function ProgressionSection() {
                   <div className="flex min-w-0 items-center gap-3">
                     <span
                       className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${
-                        isEarned
-                          ? 'border-[#B9E982]/45 bg-[#162C27] text-[#B9E982]'
-                          : 'border-[#EBC47F]/45 bg-[#2B231E] text-[#EBC47F]'
+                        isPenalty
+                          ? 'border-[#E79582]/50 bg-[#26131A] text-[#E79582]'
+                          : isShieldPurchase
+                            ? 'border-[#80D8D5]/50 bg-[#12323D] text-[#80D8D5]'
+                            : isEarned
+                              ? 'border-[#B9E982]/45 bg-[#162C27] text-[#B9E982]'
+                              : 'border-[#EBC47F]/45 bg-[#2B231E] text-[#EBC47F]'
                       }`}
                     >
                       {isEarned ? (
                         <ArrowDownLeft className="h-4 w-4" />
+                      ) : isShieldPurchase ? (
+                        <Shield className="h-4 w-4" />
                       ) : (
                         <ArrowUpRight className="h-4 w-4" />
                       )}
@@ -563,7 +653,13 @@ export function ProgressionSection() {
                   </div>
                   <span
                     className={`font-numeric text-sm font-semibold ${
-                      isEarned ? 'text-[#B9E982]' : 'text-[#EBC47F]'
+                      isPenalty
+                        ? 'text-[#E79582]'
+                        : isShieldPurchase
+                          ? 'text-[#80D8D5]'
+                          : isEarned
+                            ? 'text-[#B9E982]'
+                            : 'text-[#EBC47F]'
                     }`}
                   >
                     {isEarned ? '+' : '-'}

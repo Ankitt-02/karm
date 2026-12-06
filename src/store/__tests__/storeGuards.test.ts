@@ -5,6 +5,7 @@ const {
   createMissionMock,
   completeMissionTxMock,
   purchaseEntertainmentTxMock,
+  purchaseStreakShieldTxMock,
   startMediaSessionMock,
   stopFocusMock,
   updateSettingsMock,
@@ -12,6 +13,7 @@ const {
   createMissionMock: vi.fn(),
   completeMissionTxMock: vi.fn(),
   purchaseEntertainmentTxMock: vi.fn(),
+  purchaseStreakShieldTxMock: vi.fn(),
   startMediaSessionMock: vi.fn(),
   stopFocusMock: vi.fn(),
   updateSettingsMock: vi.fn(),
@@ -28,6 +30,14 @@ vi.mock('@/services/auth.service', () => ({
 vi.mock('@/services/missions.service', () => ({
   missionsService: {
     fetchAll: vi.fn().mockResolvedValue([]),
+    fetchSeries: vi.fn().mockResolvedValue([]),
+    ensureDailyOccurrencesTx: vi.fn().mockResolvedValue(0),
+    reconcileMissedMissionsTx: vi.fn().mockResolvedValue({
+      penalizedCount: 0,
+      penalizedTitles: [],
+      availableXp: 0,
+      xpDebt: 0,
+    }),
     createMission: createMissionMock,
     updateMission: vi.fn(),
     deleteMission: vi.fn().mockResolvedValue(undefined),
@@ -40,13 +50,20 @@ vi.mock('@/services/missions.service', () => ({
 
 vi.mock('@/services/progression.service', () => ({
   progressionService: {
-    reconcileConsistency: vi.fn().mockResolvedValue(undefined),
+    reconcileConsistency: vi.fn().mockResolvedValue({ shieldConsumed: false }),
     fetchProgression: vi.fn().mockResolvedValue({
       lifetimeXp: 0,
       availableXp: 0,
+      xpDebt: 0,
       longestStreak: 0,
       xpTransactions: [],
       qualifiedDates: [],
+      shieldedDates: [],
+      shield: {
+        shieldCount: 0,
+        maxShields: 1,
+        events: [],
+      },
     }),
   },
 }));
@@ -94,6 +111,25 @@ vi.mock('@/services/exchange.service', () => ({
       },
     }),
     purchaseEntertainmentTx: purchaseEntertainmentTxMock,
+    purchaseStreakShieldTx: purchaseStreakShieldTxMock,
+    redeemMediaTimeTx: vi.fn(),
+    reconcileWalletTx: vi.fn().mockResolvedValue(undefined),
+    fetchWallet: vi.fn().mockResolvedValue({
+      walletDate: '2026-12-05',
+      youtubeSecondsRemaining: 0,
+      instagramSecondsRemaining: 0,
+      dailyPurchasedMinutes: 0,
+      dailyLimitMinutes: 30,
+      consumedSecondsToday: 0,
+      purchases: [],
+      exchangeEvents: [],
+      timer: {
+        activePlatform: null,
+        isRunning: false,
+        lastTickAtMs: null,
+        sessionElapsedSeconds: 0,
+      },
+    }),
     startMediaSession: startMediaSessionMock,
     pauseMediaSession: vi.fn(),
     resumeMediaSession: vi.fn(),
@@ -290,5 +326,110 @@ describe('useKarmStore Action Guards & Business Rules', () => {
     expect(ok).toBe(false);
     expect(useKarmStore.getState().networkOffline).toBe(true);
     expect(useKarmStore.getState().syncError).toMatch(/unable to reach supabase/i);
+  });
+
+  it('enforces Streak Shield cost (1,500 XP) and max inventory of 1', async () => {
+    useKarmStore.setState({
+      availableXp: 1450,
+      shield: { shieldCount: 0, maxShields: 1, events: [] },
+    });
+    const lowXpRes = await useKarmStore.getState().purchaseStreakShield();
+    expect(lowXpRes.ok).toBe(false);
+    expect(lowXpRes.error).toMatch(/1,500 xp/i);
+    expect(purchaseStreakShieldTxMock).not.toHaveBeenCalled();
+
+    useKarmStore.setState({
+      availableXp: 2000,
+      shield: { shieldCount: 1, maxShields: 1, events: [] },
+    });
+    const maxRes = await useKarmStore.getState().purchaseStreakShield();
+    expect(maxRes.ok).toBe(false);
+    expect(maxRes.error).toMatch(/maximum inventory is 1/i);
+    expect(purchaseStreakShieldTxMock).not.toHaveBeenCalled();
+
+    useKarmStore.setState({
+      availableXp: 1600,
+      shield: { shieldCount: 0, maxShields: 1, events: [] },
+    });
+    purchaseStreakShieldTxMock.mockResolvedValueOnce(undefined);
+    const okRes = await useKarmStore.getState().purchaseStreakShield();
+    expect(okRes.ok).toBe(true);
+    expect(purchaseStreakShieldTxMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('fires 4-chime entertainment bell strictly once at 00:00 and never when muted or paused', () => {
+    const startSpy = vi.fn();
+    const oscMock = {
+      type: 'sine',
+      frequency: { setValueAtTime: vi.fn() },
+      connect: vi.fn(),
+      start: startSpy,
+      stop: vi.fn(),
+    };
+    const gainMock = {
+      gain: { setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+      connect: vi.fn(),
+    };
+    class FakeAudioCtx {
+      currentTime = 0;
+      state = 'running';
+      destination = {};
+      resume = vi.fn().mockResolvedValue(undefined);
+      close = vi.fn().mockResolvedValue(undefined);
+      createOscillator = vi.fn(() => oscMock);
+      createGain = vi.fn(() => gainMock);
+    }
+    vi.stubGlobal('AudioContext', FakeAudioCtx);
+
+    const t0 = 1_700_000_000_000;
+    useKarmStore.setState({
+      mediaBaseYoutubeSeconds: 10,
+      entTimerCompletedChimeKey: null,
+      settings: { ...useKarmStore.getState().settings, soundChimeEnabled: true },
+      wallet: {
+        ...useKarmStore.getState().wallet,
+        youtubeSecondsRemaining: 10,
+        timer: {
+          activePlatform: 'youtube',
+          isRunning: true,
+          lastTickAtMs: t0,
+          sessionElapsedSeconds: 0,
+        },
+      },
+    });
+
+    // Mid-countdown tick -> silent
+    useKarmStore.getState().tickEntertainmentTimer(t0 + 5000);
+    expect(startSpy).not.toHaveBeenCalled();
+
+    // Hit 00:00 -> fires 4 bell chimes (fundamental + harmonic = 8 oscillators started across 4 chime times)
+    useKarmStore.getState().tickEntertainmentTimer(t0 + 10_000);
+    expect(startSpy).toHaveBeenCalledTimes(8);
+    expect(useKarmStore.getState().wallet.timer.isRunning).toBe(false);
+
+    // Duplicate tick does not replay
+    useKarmStore.getState().tickEntertainmentTimer(t0 + 11_000);
+    expect(startSpy).toHaveBeenCalledTimes(8);
+
+    // Disabled chime setting stays silent
+    startSpy.mockClear();
+    useKarmStore.setState({
+      mediaBaseInstagramSeconds: 5,
+      entTimerCompletedChimeKey: null,
+      settings: { ...useKarmStore.getState().settings, soundChimeEnabled: false },
+      wallet: {
+        ...useKarmStore.getState().wallet,
+        instagramSecondsRemaining: 5,
+        timer: {
+          activePlatform: 'instagram',
+          isRunning: true,
+          lastTickAtMs: t0,
+          sessionElapsedSeconds: 0,
+        },
+      },
+    });
+    useKarmStore.getState().tickEntertainmentTimer(t0 + 5000);
+    expect(startSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 });

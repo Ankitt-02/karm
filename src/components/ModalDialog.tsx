@@ -23,32 +23,51 @@ export function ModalDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const pressedOutsideRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
 
     if (open && !dialog.open) {
-      dialog.showModal();
+      if (typeof dialog.showModal === 'function') {
+        dialog.showModal();
+      }
     } else if (!open && dialog.open) {
       dialog.close();
     }
   }, [open]);
 
   useEffect(() => {
+    if (!open) return;
     const dialog = dialogRef.current;
     if (!dialog) return;
 
     const handleClose = () => {
       dialog.returnValue = '';
-      onClose();
+      onCloseRef.current();
+    };
+
+    const handleCancel = (e: Event) => {
+      e.preventDefault();
+      if (dialog.open) {
+        dialog.close();
+      } else {
+        onCloseRef.current();
+      }
     };
 
     dialog.addEventListener('close', handleClose);
-    return () => dialog.removeEventListener('close', handleClose);
-  }, [onClose]);
+    dialog.addEventListener('cancel', handleCancel);
+    return () => {
+      dialog.removeEventListener('close', handleClose);
+      dialog.removeEventListener('cancel', handleCancel);
+    };
+  }, [open]);
 
   useEffect(() => {
+    if (!open) return;
     const dialog = dialogRef.current;
     if (!dialog) return;
     if ('closedBy' in HTMLDialogElement.prototype) return;
@@ -80,7 +99,7 @@ export function ModalDialog({
       dialog.removeEventListener('pointerdown', onPointerDown);
       dialog.removeEventListener('pointerup', onPointerUp);
     };
-  }, []);
+  }, [open]);
 
   if (!open) return null;
 

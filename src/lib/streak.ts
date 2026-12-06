@@ -38,57 +38,75 @@ export function evaluateDateInQualifiedHistory(
 
 /**
  * Computes the active streak relative to `todayKey`.
+ * Shielded dates preserve streak continuity without adding an extra qualified day count.
  */
-export function computeCurrentStreak(qualifiedDates: string[], todayKey: string): number {
-  const set = new Set(qualifiedDates);
+export function computeCurrentStreak(
+  qualifiedDates: string[],
+  todayKey: string,
+  shieldedDates: string[] = []
+): number {
+  const qualifiedSet = new Set(qualifiedDates);
+  const shieldedSet = new Set(shieldedDates);
   const yesterdayKey = addLocalDays(todayKey, -1);
 
   let cursor: string | null = null;
-  if (set.has(todayKey)) {
+  if (qualifiedSet.has(todayKey) || shieldedSet.has(todayKey)) {
     cursor = todayKey;
-  } else if (set.has(yesterdayKey)) {
+  } else if (qualifiedSet.has(yesterdayKey) || shieldedSet.has(yesterdayKey)) {
     cursor = yesterdayKey;
   } else {
     return 0;
   }
 
   let streak = 0;
-  while (cursor && set.has(cursor)) {
-    streak += 1;
+  while (cursor && (qualifiedSet.has(cursor) || shieldedSet.has(cursor))) {
+    if (qualifiedSet.has(cursor)) {
+      streak += 1;
+    }
     cursor = addLocalDays(cursor, -1);
   }
   return streak;
 }
 
 /**
- * Returns the most recent qualified date in the active streak (todayKey or yesterdayKey),
+ * Returns the most recent qualified or shielded date in the active streak (todayKey or yesterdayKey),
  * or null if currentStreak === 0.
  */
-export function getActiveStreakEndDate(qualifiedDates: string[], todayKey: string): string | null {
-  const set = new Set(qualifiedDates);
-  if (set.has(todayKey)) return todayKey;
+export function getActiveStreakEndDate(
+  qualifiedDates: string[],
+  todayKey: string,
+  shieldedDates: string[] = []
+): string | null {
+  const qualifiedSet = new Set(qualifiedDates);
+  const shieldedSet = new Set(shieldedDates);
+  if (qualifiedSet.has(todayKey) || shieldedSet.has(todayKey)) return todayKey;
   const yesterdayKey = addLocalDays(todayKey, -1);
-  if (set.has(yesterdayKey)) return yesterdayKey;
+  if (qualifiedSet.has(yesterdayKey) || shieldedSet.has(yesterdayKey)) return yesterdayKey;
   return null;
 }
 
 /**
- * Computes the longest consecutive streak across all historical qualified dates.
+ * Computes the longest consecutive streak across all historical qualified dates (preserving continuity across shielded dates).
  */
-export function computeLongestHistoricalStreak(qualifiedDates: string[]): number {
-  const sorted = normalizeQualifiedDates(qualifiedDates);
-  if (sorted.length === 0) return 0;
+export function computeLongestHistoricalStreak(
+  qualifiedDates: string[],
+  shieldedDates: string[] = []
+): number {
+  const qualifiedSet = new Set(qualifiedDates);
+  const combined = normalizeQualifiedDates([...qualifiedDates, ...shieldedDates]);
+  if (combined.length === 0) return 0;
 
-  let longest = 1;
-  let running = 1;
-  for (let i = 1; i < sorted.length; i += 1) {
-    const gap = diffLocalDays(sorted[i - 1], sorted[i]);
+  let longest = qualifiedSet.has(combined[0]) ? 1 : 0;
+  let running = longest;
+  for (let i = 1; i < combined.length; i += 1) {
+    const gap = diffLocalDays(combined[i - 1], combined[i]);
+    const isQual = qualifiedSet.has(combined[i]) ? 1 : 0;
     if (gap === 1) {
-      running += 1;
-      if (running > longest) longest = running;
+      running += isQual;
     } else if (gap > 1) {
-      running = 1;
+      running = isQual;
     }
+    if (running > longest) longest = running;
   }
   return longest;
 }

@@ -1,4 +1,4 @@
-import { Anchor, Award, Clock, Flame, ShieldAlert, Sparkles } from 'lucide-react';
+import { Anchor, Award, Clock, Flame, Shield, ShieldAlert, Sparkles } from 'lucide-react';
 import { FIXED_REWARD_MILESTONES } from '@/lib/constants';
 import { formatDurationMMSS, formatMinutesReadable, getLocalDateKey } from '@/lib/date';
 import { computeLevelFromXp } from '@/lib/progression';
@@ -13,7 +13,10 @@ import { useKarmStore } from '@/store/useKarmStore';
 export function ProgressionStrip() {
   const lifetimeXp = useKarmStore((s) => s.lifetimeXp);
   const availableXp = useKarmStore((s) => s.availableXp);
+  const xpDebt = useKarmStore((s) => s.xpDebt);
   const qualifiedDates = useKarmStore((s) => s.qualifiedDates);
+  const shieldedDates = useKarmStore((s) => s.shieldedDates);
+  const shield = useKarmStore((s) => s.shield);
   const missions = useKarmStore((s) => s.missions);
   const currentCycle = useKarmStore((s) => s.currentCycle);
   const cycleStreakOffset = useKarmStore((s) => s.cycleStreakOffset);
@@ -27,7 +30,7 @@ export function ProgressionStrip() {
   const setAccountabilityModalOpen = useKarmStore((s) => s.setAccountabilityModalOpen);
 
   const todayKey = getLocalDateKey();
-  const currentStreak = computeCurrentStreak(qualifiedDates, todayKey);
+  const currentStreak = computeCurrentStreak(qualifiedDates, todayKey, shieldedDates);
   const cycleStreak = computeCycleStreak(currentStreak, cycleStreakOffset);
   const nextMilestone = getNextMilestone(
     FIXED_REWARD_MILESTONES,
@@ -74,6 +77,11 @@ export function ProgressionStrip() {
             <span className="font-numeric font-semibold text-[#B9E982]">
               {availableXp.toLocaleString()}
             </span>
+            {xpDebt > 0 && (
+              <span className="rounded border border-[#E79582]/45 bg-[#26131A] px-1.5 py-0.5 font-numeric text-[10px] font-semibold text-[#E79582]">
+                Debt: {xpDebt} XP
+              </span>
+            )}
           </button>
 
           <span className="hidden h-3.5 w-px bg-[#354256] sm:inline-block" aria-hidden="true" />
@@ -153,6 +161,17 @@ export function ProgressionStrip() {
 
         {/* Right live indicators */}
         <div className="flex shrink-0 items-center gap-2">
+          {shield.shieldCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setActiveSection('time-exchange')}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#80D8D5]/45 bg-[#0F242D] px-2.5 py-1 text-[11px] font-semibold text-[#80D8D5] transition-colors hover:bg-[#15323E]"
+            >
+              <Shield className="h-3 w-3" />
+              <span>Shield Ready</span>
+            </button>
+          )}
+
           {activeProtocol && (
             <button
               type="button"

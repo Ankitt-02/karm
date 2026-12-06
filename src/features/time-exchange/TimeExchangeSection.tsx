@@ -8,6 +8,8 @@ import {
   MonitorPlay,
   Pause,
   Play,
+  Shield,
+  ShieldCheck,
   Sparkles,
   Square,
   TimerReset,
@@ -15,6 +17,8 @@ import {
 import {
   ENTERTAINMENT_PACKAGES_MINUTES,
   MINUTES_PER_EXCHANGE_UNIT,
+  STREAK_SHIELD_MAX_INVENTORY,
+  STREAK_SHIELD_XP_COST,
   XP_PER_FIVE_MINUTES,
   XP_PER_MINUTE,
 } from '@/lib/constants';
@@ -30,10 +34,12 @@ import { useKarmStore } from '@/store/useKarmStore';
 export function TimeExchangeSection() {
   const availableXp = useKarmStore((s) => s.availableXp);
   const wallet = useKarmStore((s) => s.wallet);
+  const shield = useKarmStore((s) => s.shield);
 
   const purchaseEntertainmentMinutes = useKarmStore(
     (s) => s.purchaseEntertainmentMinutes
   );
+  const purchaseStreakShield = useKarmStore((s) => s.purchaseStreakShield);
   const startEntertainmentSession = useKarmStore((s) => s.startEntertainmentSession);
   const pauseEntertainmentSession = useKarmStore((s) => s.pauseEntertainmentSession);
   const resumeEntertainmentSession = useKarmStore((s) => s.resumeEntertainmentSession);
@@ -41,6 +47,9 @@ export function TimeExchangeSection() {
 
   const [purchaseError, setPurchaseError] = useState<string | null>(null);
   const [purchasing, setPurchasing] = useState(false);
+  const [pendingShieldConfirm, setPendingShieldConfirm] = useState(false);
+  const [shieldError, setShieldError] = useState<string | null>(null);
+  const [purchasingShield, setPurchasingShield] = useState(false);
   const [pendingPurchase, setPendingPurchase] = useState<{
     platform: EntertainmentPlatform;
     minutes: number;
@@ -90,6 +99,25 @@ export function TimeExchangeSection() {
       }
     } finally {
       setPurchasing(false);
+    }
+  };
+
+  const shieldOwned = shield.shieldCount >= STREAK_SHIELD_MAX_INVENTORY;
+  const canBuyShield = !shieldOwned && availableXp >= STREAK_SHIELD_XP_COST;
+
+  const handleConfirmShieldPurchase = async () => {
+    if (purchasingShield || shieldOwned) return;
+    setShieldError(null);
+    setPurchasingShield(true);
+    try {
+      const res = await purchaseStreakShield();
+      if (!res.ok && res.error) {
+        setShieldError(res.error);
+      } else {
+        setPendingShieldConfirm(false);
+      }
+    } finally {
+      setPurchasingShield(false);
     }
   };
 
@@ -351,6 +379,165 @@ export function TimeExchangeSection() {
           </div>
         </div>
       )}
+
+      {/* STREAK SHIELD PROTECTION ITEM */}
+      <section
+        aria-label="Streak Shield"
+        className="rounded-xl border border-[#80D8D5]/45 bg-[#112731] p-6"
+      >
+        <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
+          <div className="flex items-start gap-4">
+            <span
+              className={`inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border ${
+                shieldOwned
+                  ? 'border-[#B9E982]/60 bg-[#162C27] text-[#B9E982]'
+                  : 'border-[#80D8D5]/50 bg-[#09171D] text-[#80D8D5]'
+              }`}
+            >
+              {shieldOwned ? (
+                <ShieldCheck className="h-6 w-6" />
+              ) : (
+                <Shield className="h-6 w-6" />
+              )}
+            </span>
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="font-numeric text-[10px] font-semibold uppercase tracking-[0.18em] text-[#80D8D5]">
+                  STREAK SHIELD · PROTECTION ITEM
+                </span>
+                <span
+                  className={`rounded px-2 py-0.5 font-numeric text-[11px] font-semibold ${
+                    shieldOwned
+                      ? 'bg-[#B9E982] text-[#0B0D14]'
+                      : 'border border-[#354256] bg-[#09171D] text-[#B3BDCC]'
+                  }`}
+                >
+                  Inventory: {shield.shieldCount} / {shield.maxShields}{' '}
+                  {shieldOwned ? 'Equipped' : 'Empty'}
+                </span>
+                <span className="rounded border border-[#EBC47F]/45 bg-[#262119] px-2 py-0.5 font-numeric text-[11px] font-semibold text-[#EBC47F]">
+                  {STREAK_SHIELD_XP_COST.toLocaleString()} XP
+                </span>
+              </div>
+
+              <h2 className="font-editorial text-2xl text-[#F5F1E8]">
+                Streak Shield — 1-Day Protection
+              </h2>
+              <p className="max-w-2xl text-xs leading-relaxed text-[#B3BDCC]">
+                Automatically protects your active streak and prevents the Accountability Protocol if you miss one day&apos;s Daily Anchors. Must be purchased before the missed day, cannot restore an already-broken streak, does not stop -25 XP missed-mission penalties, and is non-refundable. Does not count toward your 30m daily media limit.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 flex-col items-start gap-2 lg:items-end">
+            <button
+              type="button"
+              disabled={!canBuyShield || purchasingShield}
+              onClick={() => {
+                setShieldError(null);
+                setPendingShieldConfirm(true);
+              }}
+              className="inline-flex items-center gap-2 rounded-md bg-[#80D8D5] px-4 py-2.5 text-xs font-semibold text-[#0B0D14] transition-colors hover:bg-[#9BE3E0] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Shield className="h-3.5 w-3.5" />
+              {shieldOwned
+                ? 'Shield Equipped (Max 1 Held)'
+                : availableXp < STREAK_SHIELD_XP_COST
+                  ? `Need ${STREAK_SHIELD_XP_COST.toLocaleString()} XP`
+                  : `Buy Streak Shield (${STREAK_SHIELD_XP_COST.toLocaleString()} XP)`}
+            </button>
+            <span className="font-numeric text-[11px] text-[#8995A6]">
+              {shieldOwned
+                ? 'Maximum of 1 Streak Shield can be held at a time.'
+                : availableXp < STREAK_SHIELD_XP_COST
+                  ? `${(STREAK_SHIELD_XP_COST - availableXp).toLocaleString()} more XP needed`
+                  : 'Ready to equip · No refunds'}
+            </span>
+          </div>
+        </div>
+
+        {shieldError && (
+          <div
+            role="alert"
+            className="mt-4 flex items-center gap-2 rounded-lg border border-[#E79582]/50 bg-[#26131A] px-3.5 py-2.5 text-xs text-[#E79582]"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{shieldError}</span>
+          </div>
+        )}
+
+        {pendingShieldConfirm && !shieldOwned && (
+          <div
+            role="region"
+            aria-label="Confirm Streak Shield purchase"
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#80D8D5]/60 bg-[#09171D] px-4 py-3 text-xs"
+          >
+            <div>
+              <p className="font-semibold text-[#F5F1E8]">
+                Spend{' '}
+                <span className="font-numeric text-[#EBC47F]">
+                  {STREAK_SHIELD_XP_COST.toLocaleString()} XP
+                </span>{' '}
+                for 1 Streak Shield?
+              </p>
+              <p className="mt-0.5 text-[#B3BDCC]">
+                All Streak Shield purchases are final (no refunds). Consumes automatically on your next missed anchor day.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={purchasingShield}
+                onClick={() => setPendingShieldConfirm(false)}
+                className="rounded-md border border-[#354256] bg-[#171E2B] px-3 py-1.5 text-xs font-medium text-[#B3BDCC] hover:text-[#F5F1E8]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={purchasingShield}
+                onClick={() => void handleConfirmShieldPurchase()}
+                className="rounded-md bg-[#80D8D5] px-3.5 py-1.5 text-xs font-semibold text-[#0B0D14] hover:bg-[#9BE3E0] disabled:opacity-60"
+              >
+                {purchasingShield ? 'Equipping...' : 'Confirm & Equip Shield'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {shield.events.length > 0 && (
+          <div className="mt-4 border-t border-[#2D5E70]/70 pt-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8995A6]">
+              Streak Shield Log
+            </p>
+            <ul className="mt-2 space-y-1.5 text-xs">
+              {shield.events.slice(0, 5).map((ev) => (
+                <li
+                  key={ev.id}
+                  className="flex flex-wrap items-center justify-between gap-2 text-[#B3BDCC]"
+                >
+                  <span className="flex items-center gap-2">
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-numeric text-[10px] uppercase ${
+                        ev.eventType === 'purchased'
+                          ? 'bg-[#262119] text-[#EBC47F]'
+                          : 'bg-[#12323D] text-[#80D8D5]'
+                      }`}
+                    >
+                      {ev.eventType}
+                    </span>
+                    <span className="text-[#F5F1E8]">{ev.note}</span>
+                  </span>
+                  <span className="font-numeric text-[11px] text-[#8995A6]">
+                    {ev.xpCost > 0 ? `-${ev.xpCost.toLocaleString()} XP · ` : ''}
+                    {formatTimeShort(ev.timestamp)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
 
       {/* SECTION C — DIFFERENTIATED ENTERTAINMENT EXCHANGE */}
       <section aria-label="Entertainment exchange" className="grid grid-cols-1 gap-6 lg:grid-cols-12">

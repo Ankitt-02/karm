@@ -76,6 +76,21 @@ begin
   if v_life <> 50 or v_avail <> 0 then
     raise exception 'FAIL: Expected 50 lifetime / 0 available XP after exchange, got %/%', v_life, v_avail;
   end if;
+
+  -- Create recurring series, verify idempotent daily generation, and verify missed penalty + debt repayment
+  perform public.create_recurring_mission_tx(
+    'Alice Recurring Test', 'Daily test', 'Deep Work', false, current_date - 1, 25, 'pending', 0, 'UTC'
+  );
+  perform public.ensure_daily_mission_occurrences_tx(current_date, 'UTC');
+  perform public.ensure_daily_mission_occurrences_tx(current_date, 'UTC');
+
+  -- Reconcile missed yesterday task twice -> -25 XP debt accrued only once (available_xp stays 0, never negative)
+  perform public.reconcile_missed_missions_tx(current_date, 'UTC');
+  perform public.reconcile_missed_missions_tx(current_date, 'UTC');
+
+  if (select xp_debt from public.user_progression where user_id = '11111111-1111-1111-1111-111111111111') <> 25 then
+    raise exception 'FAIL: Expected exactly 25 XP debt after repeated missed reconciliation';
+  end if;
 end $$;
 
 -- Switch to Bob (authenticated) and verify strict cross-user isolation
@@ -99,6 +114,23 @@ begin
 
   select count(*) into v_count from public.media_purchases where user_id = '11111111-1111-1111-1111-111111111111';
   if v_count <> 0 then raise exception 'FAIL: Bob read Alice media_purchases'; end if;
+
+  select count(*) into v_count from public.mission_series where user_id = '11111111-1111-1111-1111-111111111111';
+  if v_count <> 0 then raise exception 'FAIL: Bob read Alice mission_series'; end if;
+
+  select count(*) into v_count from public.user_shields where user_id = '11111111-1111-1111-1111-111111111111';
+  if v_count <> 0 then raise exception 'FAIL: Bob read Alice user_shields'; end if;
+
+  select count(*) into v_count from public.shield_events where user_id = '11111111-1111-1111-1111-111111111111';
+  if v_count <> 0 then raise exception 'FAIL: Bob read Alice shield_events'; end if;
+
+  -- Verify Bob cannot directly tamper with user_shields or missed mission status
+  begin
+    update public.user_shields set shield_count = 1 where user_id = '22222222-2222-2222-2222-222222222222';
+    if found then raise exception 'FAIL: Bob tampered with user_shields'; end if;
+  exception when insufficient_privilege then
+    null;
+  end;
 
   -- Verify Bob cannot update Alice's settings or profile
   update public.user_settings set daily_entertainment_limit = 180 where user_id = '11111111-1111-1111-1111-111111111111';

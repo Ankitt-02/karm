@@ -1,5 +1,6 @@
 export type DbMissionCategory = 'Deep Work' | 'Craft' | 'Health' | 'Learning' | 'Life';
-export type DbMissionStatus = 'pending' | 'in_progress' | 'completed';
+export type DbMissionStatus = 'pending' | 'in_progress' | 'completed' | 'missed';
+export type DbMissionSeriesStatus = 'active' | 'paused' | 'ended';
 export type DbPlatform = 'youtube' | 'instagram';
 
 export interface DbProfile {
@@ -16,6 +17,7 @@ export interface DbUserProgression {
   user_id: string;
   lifetime_xp: number;
   available_xp: number;
+  xp_debt: number;
   longest_streak: number;
   updated_at: string;
 }
@@ -32,9 +34,29 @@ export interface DbUserSettings {
   updated_at: string;
 }
 
+export interface DbMissionSeries {
+  id: string;
+  user_id: string;
+  title: string;
+  description: string;
+  category: DbMissionCategory;
+  is_anchor: boolean;
+  duration_minutes: number;
+  recurrence_type: 'daily';
+  status: DbMissionSeriesStatus;
+  start_date: string;
+  last_generated_date: string | null;
+  paused_at: string | null;
+  ended_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface DbMission {
   id: string;
   user_id: string;
+  series_id: string | null;
+  occurrence_date: string | null;
   title: string;
   description: string;
   category: DbMissionCategory;
@@ -45,6 +67,7 @@ export interface DbMission {
   sort_order: number;
   xp_awarded: boolean;
   completed_at: string | null;
+  missed_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -54,7 +77,12 @@ export interface DbXpTransaction {
   user_id: string;
   amount: number;
   transaction_type: 'earned' | 'spent';
-  source_type: 'mission' | 'media_exchange' | 'local_import';
+  source_type:
+    | 'mission'
+    | 'media_exchange'
+    | 'local_import'
+    | 'missed_task_penalty'
+    | 'streak_shield_purchase';
   source_id: string | null;
   idempotency_key: string;
   description: string;
@@ -80,7 +108,29 @@ export interface DbQualifiedDay {
   streak_run_id: string;
   qualification_date: string;
   anchors_completed: number;
+  qualification_status: 'qualified' | 'shielded';
   timezone: string;
+  created_at: string;
+}
+
+export interface DbUserShield {
+  user_id: string;
+  shield_count: number;
+  purchased_local_date: string | null;
+  last_purchased_at: string | null;
+  last_consumed_at: string | null;
+  last_protected_date: string | null;
+  updated_at: string;
+}
+
+export interface DbShieldEvent {
+  id: string;
+  user_id: string;
+  event_type: 'purchased' | 'consumed';
+  xp_cost: number;
+  protected_date: string | null;
+  streak_run_id: string | null;
+  note: string;
   created_at: string;
 }
 

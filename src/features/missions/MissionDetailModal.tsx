@@ -6,11 +6,12 @@ import {
   Clock,
   Pencil,
   Play,
+  Repeat,
   RotateCcw,
   Trash2,
 } from 'lucide-react';
 import { ModalDialog } from '@/components/ModalDialog';
-import { MISSION_XP_REWARD } from '@/lib/constants';
+import { MISSED_MISSION_XP_PENALTY, MISSION_XP_REWARD } from '@/lib/constants';
 import { formatDurationMMSS, formatEditorialDate } from '@/lib/date';
 import { useKarmStore } from '@/store/useKarmStore';
 
@@ -67,19 +68,30 @@ export function MissionDetailModal() {
           <div className="flex flex-wrap items-center gap-2">
             <span
               className={`rounded-md border px-2.5 py-1 text-xs font-semibold uppercase tracking-wider ${
-                mission.status === 'completed'
-                  ? 'border-[#B9E982]/45 bg-[#B9E982]/14 text-[#B9E982]'
-                  : mission.status === 'in_progress'
-                    ? 'border-[#80D8D5]/45 bg-[#80D8D5]/14 text-[#80D8D5]'
-                    : 'border-[#354256] bg-[#202B3D] text-[#B3BDCC]'
+                mission.status === 'missed'
+                  ? 'border-[#E79582]/50 bg-[#4A2029] text-[#E79582]'
+                  : mission.status === 'completed'
+                    ? 'border-[#B9E982]/45 bg-[#B9E982]/14 text-[#B9E982]'
+                    : mission.status === 'in_progress'
+                      ? 'border-[#80D8D5]/45 bg-[#80D8D5]/14 text-[#80D8D5]'
+                      : 'border-[#354256] bg-[#202B3D] text-[#B3BDCC]'
               }`}
             >
-              {mission.status === 'in_progress'
-                ? 'In progress'
-                : mission.status === 'completed'
-                  ? 'Completed'
-                  : 'Pending'}
+              {mission.status === 'missed'
+                ? 'Missed'
+                : mission.status === 'in_progress'
+                  ? 'In progress'
+                  : mission.status === 'completed'
+                    ? 'Completed'
+                    : 'Pending'}
             </span>
+
+            {mission.seriesId && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-[#B6A0F5]/45 bg-[#181A38] px-2.5 py-1 text-xs font-medium text-[#B6A0F5]">
+                <Repeat className="h-3 w-3" />
+                Daily Recurring
+              </span>
+            )}
 
             {mission.isAnchor && (
               <span className="inline-flex items-center gap-1 rounded-md border border-[#EBC47F]/45 bg-[#EBC47F]/14 px-2.5 py-1 text-xs font-medium text-[#EBC47F]">
@@ -90,14 +102,18 @@ export function MissionDetailModal() {
 
             <span
               className={`rounded-md border px-2.5 py-1 font-numeric text-xs font-medium ${
-                mission.xpAwarded
-                  ? 'border-[#B9E982]/35 bg-[#101522] text-[#B9E982]'
-                  : 'border-[#354256] bg-[#101522] text-[#B3BDCC]'
+                mission.status === 'missed'
+                  ? 'border-[#E79582]/45 bg-[#26131A] text-[#E79582]'
+                  : mission.xpAwarded
+                    ? 'border-[#B9E982]/35 bg-[#101522] text-[#B9E982]'
+                    : 'border-[#354256] bg-[#101522] text-[#B3BDCC]'
               }`}
             >
-              {mission.xpAwarded
-                ? `+${MISSION_XP_REWARD} XP credited`
-                : `+${MISSION_XP_REWARD} XP on completion`}
+              {mission.status === 'missed'
+                ? `-${MISSED_MISSION_XP_PENALTY} XP penalty applied`
+                : mission.xpAwarded
+                  ? `+${MISSION_XP_REWARD} XP credited`
+                  : `+${MISSION_XP_REWARD} XP on completion`}
             </span>
           </div>
 
@@ -189,7 +205,11 @@ export function MissionDetailModal() {
           {/* Primary actions */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#354256] pt-4">
             <div className="flex flex-wrap items-center gap-2">
-              {mission.status !== 'completed' ? (
+              {mission.status === 'missed' ? (
+                <span className="rounded-md border border-[#E79582]/40 bg-[#26131A] px-3 py-1.5 text-xs text-[#E79582]">
+                  Historical missed record — deleting does not reverse the -{MISSED_MISSION_XP_PENALTY} XP ledger penalty.
+                </span>
+              ) : mission.status !== 'completed' ? (
                 <>
                   <button
                     type="button"
@@ -229,31 +249,35 @@ export function MissionDetailModal() {
                 </button>
               )}
 
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => {
-                  void toggleAnchor(mission.id);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#354256] bg-[#202B3D] px-3 py-1.5 text-xs font-medium text-[#B3BDCC] hover:bg-[#29374B] hover:text-[#F5F1E8] disabled:opacity-60"
-              >
-                <Anchor className="h-3.5 w-3.5" />
-                {mission.isAnchor ? 'Remove Anchor' : 'Set Anchor'}
-              </button>
+              {mission.status !== 'missed' && (
+                <>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => {
+                      void toggleAnchor(mission.id);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-[#354256] bg-[#202B3D] px-3 py-1.5 text-xs font-medium text-[#B3BDCC] hover:bg-[#29374B] hover:text-[#F5F1E8] disabled:opacity-60"
+                  >
+                    <Anchor className="h-3.5 w-3.5" />
+                    {mission.isAnchor ? 'Remove Anchor' : 'Set Anchor'}
+                  </button>
 
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => {
-                  const id = mission.id;
-                  handleClose();
-                  openEditMissionModal(id);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#354256] bg-[#202B3D] px-3 py-1.5 text-xs font-medium text-[#B3BDCC] hover:bg-[#29374B] hover:text-[#F5F1E8] disabled:opacity-60"
-              >
-                <Pencil className="h-3.5 w-3.5" />
-                Edit
-              </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => {
+                      const id = mission.id;
+                      handleClose();
+                      openEditMissionModal(id);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-[#354256] bg-[#202B3D] px-3 py-1.5 text-xs font-medium text-[#B3BDCC] hover:bg-[#29374B] hover:text-[#F5F1E8] disabled:opacity-60"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit
+                  </button>
+                </>
+              )}
             </div>
 
             {confirmingDelete ? (

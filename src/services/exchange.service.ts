@@ -166,6 +166,13 @@ export const exchangeService = {
     if (error) throw error;
   },
 
+  async purchaseStreakShieldTx(): Promise<void> {
+    const { error } = await supabase.rpc('purchase_streak_shield_tx', {
+      p_local_date: getLocalDateKey(),
+    });
+    if (error) throw error;
+  },
+
   async controlSessionTx(
     action: 'start' | 'pause' | 'resume' | 'stop',
     platform: EntertainmentPlatform | null

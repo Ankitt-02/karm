@@ -1,23 +1,32 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import { Anchor } from 'lucide-react';
+import { Anchor, PauseCircle, PlayCircle, Repeat, StopCircle } from 'lucide-react';
 import { ModalDialog } from '@/components/ModalDialog';
-import { MISSION_CATEGORIES, MISSION_XP_REWARD } from '@/lib/constants';
+import {
+  MISSED_MISSION_XP_PENALTY,
+  MISSION_CATEGORIES,
+  MISSION_XP_REWARD,
+} from '@/lib/constants';
 import { getLocalDateKey } from '@/lib/date';
-import type { MissionCategory } from '@/lib/types';
+import type { MissionCategory, MissionEditScope, RecurrenceType } from '@/lib/types';
 import { useKarmStore } from '@/store/useKarmStore';
 
 export function MissionModal() {
   const open = useKarmStore((s) => s.missionModalOpen);
   const editingMissionId = useKarmStore((s) => s.editingMissionId);
   const missions = useKarmStore((s) => s.missions);
+  const missionSeries = useKarmStore((s) => s.missionSeries);
   const selectedDate = useKarmStore((s) => s.selectedDate);
   const defaultFocusMinutes = useKarmStore((s) => s.settings.defaultFocusMinutes);
   const closeMissionModal = useKarmStore((s) => s.closeMissionModal);
   const addMission = useKarmStore((s) => s.addMission);
   const updateMission = useKarmStore((s) => s.updateMission);
+  const setSeriesStatus = useKarmStore((s) => s.setSeriesStatus);
 
   const editingMission = editingMissionId
     ? missions.find((m) => m.id === editingMissionId) ?? null
+    : null;
+  const linkedSeries = editingMission?.seriesId
+    ? missionSeries.find((s) => s.id === editingMission.seriesId) ?? null
     : null;
 
   const [title, setTitle] = useState('');
@@ -27,6 +36,8 @@ export function MissionModal() {
   const [status, setStatus] = useState<'pending' | 'in_progress'>('pending');
   const [scheduledDate, setScheduledDate] = useState(selectedDate);
   const [focusMinutes, setFocusMinutes] = useState(defaultFocusMinutes);
+  const [recurrence, setRecurrence] = useState<RecurrenceType>('none');
+  const [editScope, setEditScope] = useState<MissionEditScope>('this_only');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -38,16 +49,21 @@ export function MissionModal() {
 
   useEffect(() => {
     if (!open) return;
+    const currentEditing = editingMissionId
+      ? useKarmStore.getState().missions.find((m) => m.id === editingMissionId) ?? null
+      : null;
     setError('');
     setSaving(false);
-    if (editingMission) {
-      setTitle(editingMission.title);
-      setDescription(editingMission.description);
-      setCategory(editingMission.category);
-      setIsAnchor(editingMission.isAnchor);
-      setStatus(editingMission.status === 'in_progress' ? 'in_progress' : 'pending');
-      setScheduledDate(editingMission.scheduledDate);
-      setFocusMinutes(editingMission.focusMinutes);
+    if (currentEditing) {
+      setTitle(currentEditing.title);
+      setDescription(currentEditing.description);
+      setCategory(currentEditing.category);
+      setIsAnchor(currentEditing.isAnchor);
+      setStatus(currentEditing.status === 'in_progress' ? 'in_progress' : 'pending');
+      setScheduledDate(currentEditing.scheduledDate);
+      setFocusMinutes(currentEditing.focusMinutes);
+      setRecurrence(currentEditing.seriesId ? 'daily' : 'none');
+      setEditScope('this_only');
     } else {
       setTitle('');
       setDescription('');
@@ -56,8 +72,10 @@ export function MissionModal() {
       setStatus('pending');
       setScheduledDate(selectedDate || getLocalDateKey());
       setFocusMinutes(defaultFocusMinutes);
+      setRecurrence('none');
+      setEditScope('this_only');
     }
-  }, [open, editingMission, selectedDate, defaultFocusMinutes]);
+  }, [open, editingMissionId, selectedDate, defaultFocusMinutes]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -79,6 +97,7 @@ export function MissionModal() {
             scheduledDate,
             focusMinutes: safeFocusMinutes,
             ...(editingMission.status !== 'completed' ? { status } : {}),
+            ...(editingMission.seriesId ? { editScope } : {}),
           })
         : await addMission({
             title,
@@ -88,11 +107,27 @@ export function MissionModal() {
             scheduledDate,
             focusMinutes: safeFocusMinutes,
             status,
+            recurrence,
           });
       if (ok !== false) {
         closeMissionModal();
       } else {
         setError('Unable to sync with Supabase right now. Check connection and try again.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSeriesControl = async (nextStatus: 'active' | 'paused' | 'ended') => {
+    if (!linkedSeries || saving) return;
+    setSaving(true);
+    try {
+      const ok = await setSeriesStatus(linkedSeries.id, nextStatus);
+      if (ok) {
+        closeMissionModal();
+      } else {
+        setError('Unable to update recurring schedule right now.');
       }
     } finally {
       setSaving(false);
@@ -106,7 +141,7 @@ export function MissionModal() {
       title={editingMission ? 'Edit mission' : 'New daily mission'}
       subtitle={`Every completed mission awards exactly +${MISSION_XP_REWARD} XP.`}
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} className="space-y-3">
         <div>
           <label
             htmlFor={titleId}
@@ -258,7 +293,7 @@ export function MissionModal() {
           )}
         </fieldset>
 
-        <div className="rounded-md border border-[#B9E982]/35 bg-[#24354C] p-3.5">
+        <div className="rounded-md border border-[#B9E982]/35 bg-[#24354C] p-3">
           <div className="flex items-start gap-3">
             <input
               id={anchorId}
@@ -279,7 +314,130 @@ export function MissionModal() {
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2.5 border-t border-[#40516A] pt-4">
+        {!editingMission ? (
+          <fieldset className="space-y-1.5 rounded-md border border-[#40516A] bg-[#101827] p-3">
+            <legend className="px-1 text-xs font-medium uppercase tracking-wider text-[#C1CAD5]">
+              Recurrence
+            </legend>
+            <div className="flex flex-wrap gap-2">
+              {([
+                { id: 'none', label: 'Does not repeat' },
+                { id: 'daily', label: 'Every day' },
+              ] as const).map((option) => {
+                const checked = recurrence === option.id;
+                return (
+                  <label
+                    key={option.id}
+                    className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      checked
+                        ? 'border-[#B6A0F5] bg-[#B6A0F5]/20 font-semibold text-[#F5F2EA]'
+                        : 'border-[#40516A] bg-[#1B2940] text-[#C1CAD5] hover:bg-[#24354C]'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="mission-recurrence"
+                      value={option.id}
+                      checked={checked}
+                      onChange={() => setRecurrence(option.id)}
+                      className="visually-hidden"
+                    />
+                    <span className="inline-flex items-center gap-1.5">
+                      {option.id === 'daily' && <Repeat className="h-3 w-3 text-[#B6A0F5]" />}
+                      {option.label}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-[#93A0B0]">
+              {recurrence === 'daily'
+                ? `Generates an independent daily instance starting on ${scheduledDate}. Completing earns +${MISSION_XP_REWARD} XP; missing a scheduled day incurs -${MISSED_MISSION_XP_PENALTY} XP.`
+                : 'Runs once on the scheduled date.'}
+            </p>
+          </fieldset>
+        ) : editingMission.seriesId ? (
+          <div className="space-y-3 rounded-md border border-[#B6A0F5]/40 bg-[#181A38] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#B6A0F5]">
+                <Repeat className="h-3.5 w-3.5" />
+                Daily Recurring Series ({linkedSeries?.status ?? 'active'})
+              </span>
+              {linkedSeries && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {linkedSeries.status === 'active' ? (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void handleSeriesControl('paused')}
+                      className="inline-flex items-center gap-1 rounded border border-[#EBC47F]/45 bg-[#262119] px-2.5 py-1 text-[11px] font-medium text-[#EBC47F] hover:bg-[#352C1F]"
+                    >
+                      <PauseCircle className="h-3 w-3" />
+                      Pause Recurrence
+                    </button>
+                  ) : linkedSeries.status === 'paused' ? (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void handleSeriesControl('active')}
+                      className="inline-flex items-center gap-1 rounded border border-[#B9E982]/45 bg-[#162C27] px-2.5 py-1 text-[11px] font-medium text-[#B9E982] hover:bg-[#1E3B33]"
+                    >
+                      <PlayCircle className="h-3 w-3" />
+                      Resume Series
+                    </button>
+                  ) : null}
+                  {linkedSeries.status !== 'ended' && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void handleSeriesControl('ended')}
+                      className="inline-flex items-center gap-1 rounded border border-[#E79582]/45 bg-[#26131A] px-2.5 py-1 text-[11px] font-medium text-[#E79582] hover:bg-[#361A24]"
+                    >
+                      <StopCircle className="h-3 w-3" />
+                      Stop Series
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <fieldset className="space-y-1.5">
+              <legend className="text-[11px] font-medium uppercase tracking-wider text-[#C1CAD5]">
+                Apply changes to
+              </legend>
+              <div className="flex flex-wrap gap-2">
+                {([
+                  { id: 'this_only', label: 'Edit only this occurrence' },
+                  { id: 'series_from_today', label: 'Edit series from today onwards' },
+                ] as const).map((opt) => (
+                  <label
+                    key={opt.id}
+                    className={`cursor-pointer rounded border px-2.5 py-1.5 text-xs font-medium ${
+                      editScope === opt.id
+                        ? 'border-[#B6A0F5] bg-[#B6A0F5]/20 text-[#F5F2EA]'
+                        : 'border-[#40516A] bg-[#101827] text-[#C1CAD5]'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="edit-scope"
+                      value={opt.id}
+                      checked={editScope === opt.id}
+                      onChange={() => setEditScope(opt.id)}
+                      className="visually-hidden"
+                    />
+                    {opt.label}
+                  </label>
+                ))}
+              </div>
+              <p className="text-[11px] text-[#93A0B0]">
+                Historical completed or missed occurrences and XP ledger entries always stay unchanged.
+              </p>
+            </fieldset>
+          </div>
+        ) : null}
+
+        <div className="flex items-center justify-end gap-2.5 border-t border-[#40516A] pt-3">
           <button
             type="button"
             disabled={saving}

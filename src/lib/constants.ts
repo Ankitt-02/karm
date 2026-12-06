@@ -1,6 +1,9 @@
 import type { MissionCategory, RewardMilestoneDefinition } from './types';
 
 export const MISSION_XP_REWARD = 50;
+export const MISSED_MISSION_XP_PENALTY = 25;
+export const STREAK_SHIELD_XP_COST = 1500;
+export const STREAK_SHIELD_MAX_INVENTORY = 1;
 
 export const XP_PER_FIVE_MINUTES = 50;
 export const MINUTES_PER_EXCHANGE_UNIT = 5;

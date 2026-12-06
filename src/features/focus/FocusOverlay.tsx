@@ -31,22 +31,37 @@ export function FocusOverlay() {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && mission && !dialog.open) {
-      dialog.showModal();
+      if (typeof dialog.showModal === 'function') {
+        dialog.showModal();
+      }
     } else if ((!open || !mission) && dialog.open) {
       dialog.close();
     }
   }, [open, mission]);
 
   useEffect(() => {
+    if (!open || !mission) return;
     const dialog = dialogRef.current;
     if (!dialog) return;
     const onClose = () => {
       dialog.returnValue = '';
       setFocusOverlayOpen(false);
     };
+    const onCancel = (e: Event) => {
+      e.preventDefault();
+      if (dialog.open) {
+        dialog.close();
+      } else {
+        setFocusOverlayOpen(false);
+      }
+    };
     dialog.addEventListener('close', onClose);
-    return () => dialog.removeEventListener('close', onClose);
-  }, [setFocusOverlayOpen]);
+    dialog.addEventListener('cancel', onCancel);
+    return () => {
+      dialog.removeEventListener('close', onClose);
+      dialog.removeEventListener('cancel', onCancel);
+    };
+  }, [open, mission, setFocusOverlayOpen]);
 
   if (!open || !mission) return null;
 
